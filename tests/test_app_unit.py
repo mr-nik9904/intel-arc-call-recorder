@@ -1,0 +1,142 @@
+"""Юнит-тесты App: fallback GPU→CPU, один экземпляр embedder и корректный _quit."""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from call_recorder import app as app_mod
+from call_recorder.config import Config
+from call_recorder.models import Samples, Word
+
+
+class _DummyHost:
+    def __init__(self) -> None:
+        self.closed = False
+
+    def refresh(self) -> None:
+        pass
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class _DummyEmbedder:
+    instances = 0
+
+    def __init__(self, path: Path) -> None:
+        _DummyEmbedder.instances += 1
+
+
+class _DummyDialog:
+    def __init__(self, ui_lang: str = "ru") -> None:
+        self.stopped = False
+
+    def start(self) -> None:
+        pass
+
+    def stop(self) -> None:
+        self.stopped = True
+
+    def ask(self, timeout_s: int) -> int | None:
+        return None
+
+
+class _DummyTray:
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        self.notices: list[tuple[str, str]] = []
+        self.states: list[str] = []
+
+    def run(self) -> None:
+        pass
+
+    def set_state(self, state: str) -> None:
+        self.states.append(state)
+
+    def set_paused(self, paused: bool) -> None:
+        pass
+
+    def set_has_last(self, value: bool) -> None:
+        pass
+
+    def notify(self, title: str, text: str) -> None:
+        self.notices.append((title, text))
+
+
+class _DummyHotkey:
+    def __init__(self, text: str, cb: Any) -> None:
+        self.stopped = False
+
+    def start(self) -> None:
+        pass
+
+    def stop(self) -> None:
+        self.stopped = True
+
+
+def _cfg(tmp_path: Path, asr_device: str = "GPU") -> Config:
+    return Config(
+        hotkey="ctrl+alt+r",
+        recordings_dir=tmp_path / "recs",
+        output_dir=tmp_path / "out",
+        speakers_dialog_timeout_s=5,
+        asr_device=asr_device,
+        mic_device_hint="",
+        echo_similarity=0.6,
+        min_speech_rms=0.005,
+    )
+
+
+def _patch_app(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _DummyEmbedder.instances = 0
+    monkeypatch.setattr(app_mod, "models_dir", lambda: tmp_path / "models")
+    monkeypatch.setattr(app_mod, "PortAudioHost", _DummyHost)
+    monkeypatch.setattr(app_mod, "SpeakerEmbedder", _DummyEmbedder)
+    monkeypatch.setattr(app_mod, "SpeakersDialog", _DummyDialog)
+    monkeypatch.setattr(app_mod, "TrayIcon", _DummyTray)
+    monkeypatch.setattr(app_mod, "HotkeyListener", _DummyHotkey)
+
+
+def test_gpu_failure_falls_back_to_cpu_and_notifies(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _patch_app(monkeypatch, tmp_path)
+    attempts: list[tuple[str, str]] = []
+
+    class _FakeWhisper:
+        def __init__(self, model_dir: Path, device: str, language: str) -> None:
+            attempts.append((device, language))
+            if device == "GPU":
+                raise RuntimeError("GPU driver missing")
+
+        def transcribe(self, samples: Samples) -> list[Word]:
+            return []
+
+    monkeypatch.setattr(app_mod, "OpenVinoWhisper", _FakeWhisper)
+    application = app_mod.App(_cfg(tmp_path, asr_device="GPU"), None)
+    application._load_and_recover()
+
+    assert attempts == [("GPU", "ru"), ("CPU", "ru")]
+    assert application._asr.error is None
+    assert _DummyEmbedder.instances == 1
+    assert any("CPU" in title for title, _ in application._tray.notices)  # type: ignore[attr-defined]
+
+
+def test_quit_parks_active_call_and_closes_resources(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _patch_app(monkeypatch, tmp_path)
+    application = app_mod.App(_cfg(tmp_path), None)
+    events: list[str] = []
+
+    class _FakeCall:
+        def stop(self) -> float:
+            events.append("stop")
+            return 1.0
+
+        def park(self) -> None:
+            events.append("park")
+
+    application._controller._current = _FakeCall()  # type: ignore[assignment]
+    application._quit()
+    assert events == ["stop", "park"]
+    assert application._host.closed  # type: ignore[attr-defined]
+    assert application._hotkey.stopped  # type: ignore[attr-defined]
+    assert application._dialog.stopped  # type: ignore[attr-defined]

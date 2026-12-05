@@ -21,6 +21,6 @@ jobs:
           New-Item -ItemType Directory -Force $models | Out-Null
           Invoke-WebRequest 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx' -OutFile (Join-Path $models 'silero_vad.onnx')
           Invoke-WebRequest 'https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34.onnx' -OutFile (Join-Path $models 'wespeaker_resnet34.onnx')
-      - run: uv run pytest -q
+      - run: uv run pytest -q --cov=call_recorder --cov-report=term-missing
       - run: uv run mypy
       - run: uv run ruff check src tests
