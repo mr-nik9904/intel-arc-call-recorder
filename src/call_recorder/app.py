@@ -9,9 +9,8 @@ from pathlib import Path
 from call_recorder.asr_openvino import OpenVinoWhisper
 from call_recorder.audio_source import AudioSource
 from call_recorder.call_session import CallSession
-from call_recorder.config import Config, ConfigError, default_config, load_config
+from call_recorder.config import Config
 from call_recorder.controller import Controller
-from call_recorder.cpu_budget import apply_process_limits
 from call_recorder.device_watch import DefaultDeviceWatch
 from call_recorder.hotkey import HotkeyListener
 from call_recorder.i18n import strings
@@ -20,7 +19,6 @@ from call_recorder.models import Track
 from call_recorder.paths import app_data_dir, models_dir
 from call_recorder.pyaudio_source import PortAudioHost, PyAudioSource
 from call_recorder.recovery import recover_sessions
-from call_recorder.runtime import acquire_single_instance, setup_logging, show_message
 from call_recorder.session import find_unfinished, prune_old_sessions
 from call_recorder.speakers import SpeakerEmbedder
 from call_recorder.speakers_dialog import SpeakersDialog
@@ -46,20 +44,18 @@ class App:
         self._stop_watch = threading.Event()
         # Снимок до первой записи: созвон, начатый после запуска, восстановление не тронет
         self._unfinished = find_unfinished(cfg.recordings_dir)
-        self._tray = TrayIcon(
-            cfg.hotkey, self._toggle, self._toggle_pause, self._open_last, self._open_folder,
-            self._quit, ui_lang=cfg.ui_language, on_open_config=self._open_config, on_open_logs=self._open_logs,
-        )
-        self._controller: Controller[CallSession] = Controller(
-            self._start_call, self._stop_call, self._tray.set_state, self._start_failed,
-        )
+        self._tray = TrayIcon(cfg.hotkey, self._toggle, self._toggle_pause, self._open_last, self._open_folder,
+                              self._quit, ui_lang=cfg.ui_language, on_open_config=self._open_config,
+                              on_open_logs=self._open_logs)
+        self._controller: Controller[CallSession] = Controller(self._start_call, self._stop_call,
+                                                               self._tray.set_state, self._start_failed)
         self._hotkey = HotkeyListener(cfg.hotkey, self._toggle)
         self._idle = InactivityMonitor(
             cfg.pause_reminder_min, cfg.idle_silence_min,
-            lambda mins: self._tray.notify(self._tr.notify_long_pause_title,
-                                           self._tr.notify_long_pause_body_fmt.format(minutes=mins)),
-            lambda mins: self._tray.notify(self._tr.notify_long_silence_title,
-                                           self._tr.notify_long_silence_body_fmt.format(minutes=mins)),
+            lambda m: self._tray.notify(self._tr.notify_long_pause_title,
+                                        self._tr.notify_long_pause_body_fmt.format(minutes=m)),
+            lambda m: self._tray.notify(self._tr.notify_long_silence_title,
+                                        self._tr.notify_long_silence_body_fmt.format(minutes=m)),
         )
 
     def run(self) -> None:
@@ -119,20 +115,16 @@ class App:
         self._tray.notify(self._tr.notify_recovering_title,
                           self._tr.notify_recovering_body_fmt.format(n=len(self._unfinished)))
         rms_map: dict[Track, float] = {"mic": self._cfg.effective_rms("mic"), "sys": self._cfg.effective_rms("sys")}
-        ready = recover_sessions(
-            self._unfinished, self._cfg.output_dir, self._asr, self._embedder, self._models / "silero_vad.onnx",
-            self._cfg.echo_similarity, min_rms=rms_map, ui_lang=self._cfg.ui_language,
-            output_format=self._cfg.output_format,
-        )
+        ready = recover_sessions(self._unfinished, self._cfg.output_dir, self._asr, self._embedder,
+                                 self._models / "silero_vad.onnx", self._cfg.echo_similarity, min_rms=rms_map,
+                                 ui_lang=self._cfg.ui_language, output_format=self._cfg.output_format)
         for path in ready:
             self._done(path)
         if len(ready) < len(self._unfinished):
-            self._tray.notify(
-                self._tr.notify_recover_partial_title,
-                self._tr.notify_recover_partial_body_fmt.format(
-                    n=len(self._unfinished) - len(ready), folder=self._cfg.recordings_dir,
-                ),
-            )
+            failed_n = len(self._unfinished) - len(ready)
+            self._tray.notify(self._tr.notify_recover_partial_title,
+                              self._tr.notify_recover_partial_body_fmt.format(n=failed_n,
+                                                                              folder=self._cfg.recordings_dir))
 
     def _source(self, track: Track) -> AudioSource:
         if track == "mic":
@@ -205,23 +197,3 @@ class App:
         if call is None:
             self._controller.wait_idle(10.0)
         self._host.close()
-
-
-def main() -> None:
-    setup_logging(app_data_dir() / "logs")
-    if not acquire_single_instance():
-        show_message("Call Recorder уже запущен — значок в трее.")
-        return
-    apply_process_limits()
-    problem: str | None = None
-    try:
-        cfg = load_config(app_data_dir() / "config.toml")
-    except ConfigError as exc:
-        log.error("config.toml: %s", exc)
-        cfg, problem = default_config(), str(exc)
-    try:
-        App(cfg, problem).run()
-    except Exception as exc:
-        log.exception("критическая ошибка запуска")
-        log_path = app_data_dir() / "logs" / "app.log"
-        show_message(f"Не удалось запустить Call Recorder:\n{exc}\n\nПодробности: {log_path}")

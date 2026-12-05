@@ -136,12 +136,14 @@ Stop-ScheduledTask 'Call Recorder'; Start-ScheduledTask 'Call Recorder'
 [00:00:06] Я: Привет, слышно хорошо.
 ```
 
-The application UI and the transcript labels are in Russian (see Limitations).
+The UI and transcript labels support Russian (`ui_language = "ru"`) and English (`ui_language = "en"`),
+and Whisper transcription supports `language = "ru"`, `"en"`, `"auto"`, or any 2-letter ISO code.
 
-**Pause** — right-click the tray icon → "Пауза" (Pause); the icon blinks. Paused audio is not
-written to disk and not transcribed; the transcript shows `— пауза 00:05:12–00:07:40 —`. Resume
-from the same menu. Long monologues without pauses are split into paragraphs of at most ~30 s,
-each with its own timestamp.
+**Pause** — right-click the tray icon → Pause; the icon blinks. Paused audio is not written to disk
+and not transcribed; the transcript shows `— pause 00:05:12–00:07:40 —`. Resume from the same menu.
+If you leave recording paused or completely silent for too long, a gentle tray reminder alerts you
+(`pause_reminder_min`, `idle_silence_min`). Long monologues without pauses are split into paragraphs
+of at most ~30 s, each with its own timestamp.
 
 A new call can be started immediately while the previous one is still being finalized (yellow
 icon).
@@ -169,37 +171,54 @@ Edit `%USERPROFILE%\.call-recorder\config.toml`, then restart the scheduled task
 
 | Key | Default | Meaning |
 |---|---|---|
-| `hotkey` | `"ctrl+alt+r"` | Global start/stop hotkey: modifiers `ctrl`/`alt`/`shift`/`win` plus `F1`–`F24` |
+| `hotkey` | `"ctrl+alt+r"` | Global start/stop hotkey: `ctrl`/`alt`/`shift`/`win` + letter, digit, `F1`–`F24`, `space`, `pause`, `insert`, `printscreen` |
+| `language` | `"ru"` | Whisper transcription language: `"ru"`, `"en"`, `"auto"`, or ISO code |
+| `ui_language` | `"ru"` | Tray, dialog, and transcript label language (`"ru"` or `"en"`) |
+| `output_format` | `"txt"` | Transcript format: `"txt"`, `"md"`, `"json"`, or `"srt"` |
 | `output_dir` | Downloads | Where transcripts are written |
-| `recordings_dir` | `Documents\Созвоны` | WAV files and intermediate data (kept out of OneDrive on purpose) |
+| `recordings_dir` | `Documents\Созвоны` / `Calls` | WAV files and intermediate data (kept out of OneDrive on purpose) |
 | `speakers_dialog_timeout_s` | `60` | How long to wait for the speaker-count answer |
-| `asr_device` | `"GPU"` | OpenVINO device: `GPU` (Intel Arc) or `CPU` |
+| `asr_device` | `"GPU"` | OpenVINO device: `GPU` (Intel Arc, auto-falls back to `CPU` on error) or `CPU` |
 | `mic_device_hint` | `""` | Substring of the microphone name to use instead of the default input |
+| `loopback_device_hint` | `""` | Substring of the WASAPI loopback device name instead of the default output |
 | `echo_similarity` | `0.6` | Echo-filter threshold (0–1): higher = stricter |
-| `min_speech_rms` | `0.005` | Speech loudness gate (0–1); lower it for quiet microphones |
+| `min_speech_rms` | `0.005` | Default microphone speech loudness gate (0–1) |
+| `min_speech_rms_mic` | `min_speech_rms` | Optional microphone-specific speech gate (0–1) |
+| `min_speech_rms_sys` | `0.002` | Remote audio speech gate (0–1); lower by default to keep quiet remote voices |
+| `pause_reminder_min` | `15` | Tray reminder if paused for N minutes (`0` disables) |
+| `idle_silence_min` | `20` | Tray reminder if recording is silent for N minutes (`0` disables) |
+| `keep_recordings_days` | `0` | Auto-delete completed (`done`) recording folders older than N days (`0` keeps forever) |
 
 The file is strict: an unknown key or a bad type produces a notification and the app starts with
-defaults.
+defaults. You can open `config.toml` and the logs folder directly from the tray menu.
+
+## Diagnostics & CLI
+
+```powershell
+& "$env:USERPROFILE\.call-recorder\.venv\Scripts\python.exe" -m call_recorder --doctor
+& "$env:USERPROFILE\.call-recorder\.venv\Scripts\python.exe" -m call_recorder --recover
+& "$env:USERPROFILE\.call-recorder\.venv\Scripts\python.exe" -m call_recorder --version
+```
+
+`--doctor` checks config validity, OpenVINO devices, model files, WASAPI mic/loopback devices,
+free disk space, and unfinished sessions.
 
 ## Troubleshooting
 
-- **No "Me" lines** — see the microphone hint in the transcript and lower `min_speech_rms`.
+- **No "Me" lines** — see the microphone hint in the transcript and lower `min_speech_rms_mic`.
 - **Hotkey does nothing** — the combination is taken by another app; change `hotkey` and restart.
-- **"Device GPU not found"** — update the Intel graphics driver, or set `asr_device = "CPU"`
-  (slower). `openvino.Core().available_devices` lists the devices OpenVINO can see.
-- **The app does not start** — check `%USERPROFILE%\.call-recorder\logs\app.log` and the
-  "Call Recorder" task in Task Scheduler.
-- **Models are missing** — re-run the installer; it downloads only what is absent.
+- **"Device GPU not found"** — the app falls back to `CPU` automatically; update the Intel graphics
+  driver to restore Intel Arc acceleration, or run `--doctor` to inspect OpenVINO devices.
+- **The app does not start** — check `%USERPROFILE%\.call-recorder\logs\app.log` and run `--doctor`.
+- **Models are missing or corrupted** — re-run `scripts\install.ps1`; it verifies SHA256 checksums.
 
 ## Uninstall
 
 ```powershell
-Stop-ScheduledTask 'Call Recorder'
-Unregister-ScheduledTask -TaskName 'Call Recorder' -Confirm:$false
-Remove-Item "$env:USERPROFILE\.call-recorder" -Recurse -Force
+powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.call-recorder\app\scripts\uninstall.ps1"
 ```
 
-Recordings in `Documents\Созвоны` and transcripts in Downloads are not touched.
+Recordings in `Documents\Созвоны` / `Documents\Calls` and transcripts in Downloads are not touched.
 
 ## Development
 
@@ -236,7 +255,6 @@ participants and obtaining their consent where required.
 ## Limitations
 
 - Windows only (WASAPI loopback capture).
-- The transcription language is fixed to Russian; the UI and transcript labels are Russian too.
 - Designed for calls: one local speaker at the microphone. Several people in one room are all
   labelled "Me"; remote participants are separated by voice, not per application.
 - No live transcript window, summaries, or integrations.

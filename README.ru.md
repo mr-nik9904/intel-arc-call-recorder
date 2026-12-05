@@ -159,34 +159,52 @@ Stop-ScheduledTask 'Call Recorder'; Start-ScheduledTask 'Call Recorder'
 
 | Ключ | По умолчанию | Значение |
 |---|---|---|
-| `hotkey` | `"ctrl+alt+r"` | Глобальная клавиша старт/стоп: модификаторы `ctrl`/`alt`/`shift`/`win` + `F1`–`F24` |
+| `hotkey` | `"ctrl+alt+r"` | Глобальная клавиша старт/стоп: `ctrl`/`alt`/`shift`/`win` + буква, цифра, `F1`–`F24`, `space`, `pause`, `insert`, `printscreen` |
+| `language` | `"ru"` | Язык распознавания Whisper: `"ru"`, `"en"`, `"auto"` или ISO-код |
+| `ui_language` | `"ru"` | Язык интерфейса трея, окна и расшифровки (`"ru"` или `"en"`) |
+| `output_format` | `"txt"` | Формат расшифровки: `"txt"`, `"md"`, `"json"` или `"srt"` |
 | `output_dir` | «Загрузки» | Куда писать расшифровки |
 | `recordings_dir` | `Documents\Созвоны` | WAV и промежуточные данные (специально вне OneDrive) |
 | `speakers_dialog_timeout_s` | `60` | Сколько ждать ответ про число собеседников |
-| `asr_device` | `"GPU"` | Устройство OpenVINO: `GPU` (Intel Arc) или `CPU` |
+| `asr_device` | `"GPU"` | Устройство OpenVINO: `GPU` (Intel Arc, при сбое автопереход на `CPU`) или `CPU` |
 | `mic_device_hint` | `""` | Подстрока имени микрофона вместо устройства ввода по умолчанию |
+| `loopback_device_hint` | `""` | Подстрока имени устройства вывода (loopback) вместо устройства по умолчанию |
 | `echo_similarity` | `0.6` | Порог эхо-фильтра (0–1): больше — строже |
-| `min_speech_rms` | `0.005` | Порог громкости речи (0–1); меньше — для тихого микрофона |
+| `min_speech_rms` | `0.005` | Порог громкости микрофона (0–1); меньше — для тихого микрофона |
+| `min_speech_rms_mic` | `min_speech_rms` | Отдельный порог громкости для микрофона |
+| `min_speech_rms_sys` | `0.002` | Отдельный порог громкости для собеседников (ниже, чтобы не терять тихие голоса) |
+| `pause_reminder_min` | `15` | Напоминание в трее, если запись стоит на паузе N минут (`0` — выкл) |
+| `idle_silence_min` | `20` | Напоминание в трее при тишине N минут («забыли выключить?», `0` — выкл) |
+| `keep_recordings_days` | `0` | Автоудаление завершённых (`done`) записей старше N дней (`0` — хранить все) |
 
 Файл строгий: неизвестный ключ или неверный тип — уведомление, программа стартует с умолчаниями.
+Открыть `config.toml` и папку логов можно прямо из меню значка в трее.
+
+## Диагностика и CLI
+
+```powershell
+& "$env:USERPROFILE\.call-recorder\.venv\Scripts\python.exe" -m call_recorder --doctor
+& "$env:USERPROFILE\.call-recorder\.venv\Scripts\python.exe" -m call_recorder --recover
+& "$env:USERPROFILE\.call-recorder\.venv\Scripts\python.exe" -m call_recorder --version
+```
+
+`--doctor` проверяет `config.toml`, доступные устройства OpenVINO, наличие моделей, WASAPI-устройства,
+свободное место на диске и незавершённые сессии.
 
 ## Если что-то не так
 
-- **Нет реплик «Я»** — см. подсказку про микрофон в начале расшифровки, уменьшите `min_speech_rms`.
-- **Горячая клавиша не работает** — комбинацию занял другой программой; поменяйте `hotkey` и
+- **Нет реплик «Я»** — см. подсказку про микрофон в начале расшифровки, уменьшите `min_speech_rms_mic`.
+- **Горячая клавиша не работает** — комбинацию заняла другая программа; поменяйте `hotkey` и
   перезапустите задачу.
-- **«Устройство GPU не найдено»** — обновите драйвер Intel Graphics или поставьте
-  `asr_device = "CPU"` (медленнее). Список устройств — `openvino.Core().available_devices`.
-- **Программа не запускается** — смотрите `%USERPROFILE%\.call-recorder\logs\app.log` и задачу
-  «Call Recorder» в Планировщике задач.
-- **Нет моделей** — повторно запустите установщик, он докачает недостающее.
+- **«Устройство GPU не найдено»** — программа автоматически переключится на `CPU`; обновите драйвер
+  Intel Graphics или проверьте вывод `--doctor`.
+- **Программа не запускается** — смотрите `%USERPROFILE%\.call-recorder\logs\app.log` и вывод `--doctor`.
+- **Нет моделей или файл повреждён** — повторно запустите `scripts\install.ps1` (проверяет SHA256).
 
 ## Удаление
 
 ```powershell
-Stop-ScheduledTask 'Call Recorder'
-Unregister-ScheduledTask -TaskName 'Call Recorder' -Confirm:$false
-Remove-Item "$env:USERPROFILE\.call-recorder" -Recurse -Force
+powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.call-recorder\app\scripts\uninstall.ps1"
 ```
 
 Записи в `Documents\Созвоны` и расшифровки в «Загрузках» не удаляются.
@@ -226,7 +244,6 @@ docs/benchmarks.md   замеры ASR и диаризации
 ## Ограничения
 
 - Только Windows (захват через WASAPI loopback).
-- Язык распознавания фиксирован — русский; интерфейс и подписи в расшифровке тоже русские.
 - Приложение рассчитано на созвоны: один локальный собеседник у микрофона. Несколько человек в
   одной комнате попадут в «Я»; удалённые собеседники разделяются по голосам, а не по приложениям.
 - Нет живого окна с текстом, саммари и интеграций.
