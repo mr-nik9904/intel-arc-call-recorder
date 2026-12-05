@@ -109,3 +109,25 @@ def test_failed_start_returns_to_idle_and_reports() -> None:
     assert ctl.state == "idle"
     assert states == ["recording", "idle"]
     assert errors and "нет микрофона" in errors[0]
+
+
+def test_on_state_does_not_hold_controller_lock() -> None:
+    """Колбэк UI не должен вызываться под _lock контроллера (иначе риск deadlock с треем)."""
+    clock = Clock()
+    other_thread_ok = threading.Event()
+    ctl_ref: list[Controller[int]] = []
+
+    def on_state(state: ControllerState) -> None:
+        if state == "recording":
+            def probe() -> None:
+                _ = ctl_ref[0].state
+                other_thread_ok.set()
+
+            th = threading.Thread(target=probe)
+            th.start()
+            th.join(1.0)
+
+    ctl: Controller[int] = Controller(lambda: 1, lambda _: None, on_state, lambda _: None, clock=clock)
+    ctl_ref.append(ctl)
+    ctl.toggle()
+    assert other_thread_ok.is_set()

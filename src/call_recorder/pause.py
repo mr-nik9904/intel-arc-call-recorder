@@ -31,6 +31,13 @@ class PauseLog:
         with self._lock:
             return bool(self._intervals) and self._intervals[-1][1] is None
 
+    @property
+    def paused_since(self) -> float | None:
+        with self._lock:
+            if self._intervals and self._intervals[-1][1] is None:
+                return self._intervals[-1][0]
+            return None
+
     def pause(self, at: float) -> bool:
         """Поставить на паузу; False — уже на паузе."""
         with self._lock:

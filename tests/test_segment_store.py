@@ -68,3 +68,13 @@ def test_append_after_torn_line_keeps_file_readable(tmp_path: Path) -> None:
     store.close()
     assert read_segments(path)[-1] == SEG_B
     assert len(read_segments(path)) == 2
+
+
+def test_append_after_close_does_not_crash(tmp_path: Path) -> None:
+    """Если воркер проснулся после таймаута и закрытия стора, он не падает на закрытом файле."""
+    path = tmp_path / "segments.jsonl"
+    store = SegmentStore(path)
+    store.append(SEG_A)
+    store.close()
+    store.append(SEG_B)
+    assert read_segments(path) == [SEG_A]

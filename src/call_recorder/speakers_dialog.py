@@ -1,36 +1,44 @@
 """Окно «Сколько было собеседников?» после «Стопа». Tk живёт в своём постоянном потоке."""
 from __future__ import annotations
 
+import contextlib
 import logging
 import queue
 import threading
 import tkinter as tk
 from collections.abc import Callable
 from functools import partial
+from types import TracebackType
 
 log = logging.getLogger("dialog")
 # Тёмная палитра окна (slate/emerald)
 _BG, _CARD, _TEXT, _MUTED, _ACCENT = "#0f172a", "#1e293b", "#f1f5f9", "#94a3b8", "#10b981"
 _FONT = ("Segoe UI", 11)
+_Request = tuple[int, queue.Queue[int | None]] | None
 
 
 class SpeakersDialog:
     def __init__(self) -> None:
-        self._requests: queue.Queue[tuple[int, queue.Queue[int | None]]] = queue.Queue()
+        self._requests: queue.Queue[_Request] = queue.Queue()
+        self._closing = threading.Event()
+        self._started = False
         self._thread = threading.Thread(target=self._run, name="dialog", daemon=True)
         self._root: tk.Tk | None = None
 
     def start(self) -> None:
+        self._started = True
         self._thread.start()
 
     def stop(self) -> None:
-        root = self._root
-        if root is not None:
-            root.after(0, root.quit)
-        self._thread.join(3)
+        self._closing.set()
+        self._requests.put(None)
+        if self._started:
+            self._thread.join(3)
 
     def ask(self, timeout_s: int) -> int | None:
         """Число собеседников (без вас) или None — «не знаю», закрыли или нет ответа за timeout_s."""
+        if self._closing.is_set():
+            return None
         answer: queue.Queue[int | None] = queue.Queue(maxsize=1)
         self._requests.put((timeout_s, answer))
         try:
@@ -40,25 +48,51 @@ class SpeakersDialog:
             return None
 
     def _run(self) -> None:
-        self._root = tk.Tk()
-        self._root.withdraw()
-        self._root.after(200, self._poll)
-        self._root.mainloop()
+        root = tk.Tk()
+        self._root = root
+        root.report_callback_exception = self._log_tk_error
+        root.withdraw()
+        root.after(200, self._poll)
+        root.mainloop()
+        with contextlib.suppress(tk.TclError):
+            root.destroy()
+
+    @staticmethod
+    def _log_tk_error(exc: type[BaseException], val: BaseException, tb: TracebackType | None) -> None:
+        log.error("ошибка в колбэке Tk", exc_info=(exc, val, tb))
 
     def _poll(self) -> None:
         root = self._root
         if root is None:
             return
+        if self._closing.is_set():
+            self._drain_pending()
+            root.quit()
+            return
         try:
-            timeout_s, answer = self._requests.get_nowait()
+            req = self._requests.get_nowait()
         except queue.Empty:
             root.after(200, self._poll)
             return
+        if req is None:
+            self._drain_pending()
+            root.quit()
+            return
+        timeout_s, answer = req
         self._show(timeout_s, answer)
+
+    def _drain_pending(self) -> None:
+        while True:
+            try:
+                req = self._requests.get_nowait()
+            except queue.Empty:
+                return
+            if req is not None:
+                req[1].put(None)
 
     def _show(self, timeout_s: int, answer: queue.Queue[int | None]) -> None:
         root = self._root
-        if root is None:
+        if root is None or self._closing.is_set():
             answer.put(None)
             return
         win = tk.Toplevel(root, bg=_BG, padx=24, pady=20)
@@ -77,7 +111,11 @@ class SpeakersDialog:
             done.set()
             answer.put(value)
             win.destroy()
-            root.after(200, self._poll)
+            if self._closing.is_set():
+                self._drain_pending()
+                root.quit()
+            else:
+                root.after(200, self._poll)
 
         for n in range(1, 7):
             tk.Button(row, text=str(n), width=3, bg=_CARD, fg=_TEXT, activebackground=_ACCENT, relief="flat",
@@ -92,8 +130,8 @@ class SpeakersDialog:
                    reply: Callable[[int | None], None]) -> None:
         if done.is_set():
             return
-        if seconds <= 0:
+        if self._closing.is_set() or seconds <= 0:
             reply(None)
             return
         label.configure(text=f"Без ответа через {seconds} с определю сам")
-        win.after(1000, self._countdown, win, label, seconds - 1, done, reply)
+        win.after(200 if self._closing.is_set() else 1000, self._countdown, win, label, seconds - 1, done, reply)

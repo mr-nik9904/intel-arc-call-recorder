@@ -13,14 +13,18 @@ from call_recorder.models import Samples
 log = logging.getLogger("wav")
 HEADER_SIZE = 44
 BYTES_PER_SAMPLE = 2
+_MAX_DATA_BYTES = 0xFFFFFFFF - 36
+_SILENCE_CHUNK_SAMPLES = 32000
+_SILENCE_CHUNK_BYTES = b"\x00" * (_SILENCE_CHUNK_SAMPLES * BYTES_PER_SAMPLE)
 
 
 def _header(sample_rate: int, data_size: int) -> bytes:
+    capped = min(data_size, _MAX_DATA_BYTES)
     byte_rate = sample_rate * BYTES_PER_SAMPLE
     return (
-        b"RIFF" + struct.pack("<I", 36 + data_size) + b"WAVE"
+        b"RIFF" + struct.pack("<I", 36 + capped) + b"WAVE"
         + b"fmt " + struct.pack("<IHHIIHH", 16, 1, 1, sample_rate, byte_rate, BYTES_PER_SAMPLE, 16)
-        + b"data" + struct.pack("<I", data_size)
+        + b"data" + struct.pack("<I", capped)
     )
 
 
@@ -47,6 +51,22 @@ class StreamingWavWriter:
         self._file.flush()
         self._samples += pcm.size
         self._since_header += pcm.size
+        if self._since_header >= self._interval:
+            self._update_header()
+
+    def write_silence(self, n_samples: int) -> None:
+        """Записать `n_samples` нулей чанками без выделения больших массивов (защита от сна)."""
+        if n_samples <= 0:
+            return
+        remaining = n_samples
+        while remaining >= _SILENCE_CHUNK_SAMPLES:
+            self._file.write(_SILENCE_CHUNK_BYTES)
+            remaining -= _SILENCE_CHUNK_SAMPLES
+        if remaining > 0:
+            self._file.write(b"\x00" * (remaining * BYTES_PER_SAMPLE))
+        self._file.flush()
+        self._samples += n_samples
+        self._since_header += n_samples
         if self._since_header >= self._interval:
             self._update_header()
 

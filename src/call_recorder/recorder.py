@@ -60,6 +60,18 @@ class Recorder:
     def paused(self) -> bool:
         return self._pauses is not None and self._pauses.paused
 
+    @property
+    def paused_since(self) -> float | None:
+        return self._pauses.paused_since if self._pauses is not None else None
+
+    @property
+    def last_speech_at(self) -> float:
+        return max(track.last_speech_at for track in self._tracks)
+
+    @property
+    def started_at(self) -> float:
+        return self._t0
+
     def toggle_pause(self) -> bool:
         """Пауза ↔ продолжение; вернуть True, если запись теперь на паузе."""
         if self._pauses is None or not self.is_recording:
@@ -73,7 +85,8 @@ class Recorder:
     def _run(self) -> None:
         while not self._stop.wait(self._tick_s):
             try:
-                if self._device_changed is not None and self._device_changed():
+                changed = self._device_changed is not None and self._device_changed()
+                if changed or (self._refresh_host is not None and any(t.needs_host_refresh for t in self._tracks)):
                     self._switch_devices()
             except Exception:
                 log.exception("сбой переключения устройств, запись продолжается")
@@ -87,8 +100,12 @@ class Recorder:
         """PortAudio видит новые устройства только после перезапуска — закрыть обе дорожки, перезапустить, открыть."""
         for track in self._tracks:
             track.suspend()
-        if self._refresh_host is not None:
-            self._refresh_host()
-        for track in self._tracks:
-            track.resume()
-        log.info("дорожки переоткрыты на новых устройствах по умолчанию")
+        try:
+            if self._refresh_host is not None:
+                self._refresh_host()
+        except Exception:
+            log.exception("сбой перезапуска PortAudio, пробую переоткрыть дорожки")
+        finally:
+            for track in self._tracks:
+                track.resume()
+        log.info("дорожки переоткрыты после обновления устройств")

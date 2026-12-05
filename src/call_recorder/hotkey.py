@@ -12,6 +12,20 @@ from call_recorder.errors import ConfigError
 log = logging.getLogger("hotkey")
 MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN, MOD_NOREPEAT = 0x1, 0x2, 0x4, 0x8, 0x4000
 _MODIFIERS = {"ctrl": MOD_CONTROL, "control": MOD_CONTROL, "alt": MOD_ALT, "shift": MOD_SHIFT, "win": MOD_WIN}
+_SPECIAL_KEYS: dict[str, int] = {
+    "space": 0x20,
+    "pause": 0x13,
+    "insert": 0x2D,
+    "delete": 0x2E,
+    "home": 0x24,
+    "end": 0x23,
+    "pageup": 0x21,
+    "pagedown": 0x22,
+    "printscreen": 0x2C,
+    "prtsc": 0x2C,
+    "scrolllock": 0x91,
+    "numlock": 0x90,
+}
 _WM_HOTKEY, _WM_QUIT = 0x0312, 0x0012
 _HOTKEY_ID = 1
 
@@ -21,6 +35,8 @@ def _virtual_key(name: str) -> int:
         return ord(name.upper())
     if name.startswith("f") and name[1:].isdigit() and 1 <= int(name[1:]) <= 24:
         return 0x70 + int(name[1:]) - 1
+    if name in _SPECIAL_KEYS:
+        return _SPECIAL_KEYS[name]
     raise ConfigError(f"hotkey: неизвестная клавиша {name!r}")
 
 
@@ -58,7 +74,9 @@ class HotkeyListener:
     def stop(self) -> None:
         if self._thread is None:
             return
-        ctypes.windll.user32.PostThreadMessageW(self._thread_id, _WM_QUIT, 0, 0)
+        self._ready.wait(1)
+        if self._thread_id:
+            ctypes.windll.user32.PostThreadMessageW(self._thread_id, _WM_QUIT, 0, 0)
         self._thread.join(2)
 
     def _loop(self) -> None:

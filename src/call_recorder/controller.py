@@ -23,6 +23,7 @@ class Controller[T]:
         self._on_error = on_error
         self._clock = clock
         self._lock = threading.Condition()
+        self._notify_lock = threading.Lock()
         self._current: T | None = None
         self._starting = False
         self._finalizing = 0
@@ -88,10 +89,13 @@ class Controller[T]:
         return "finalizing" if self._finalizing else "idle"
 
     def _publish(self) -> None:
-        """Сообщить о смене состояния один раз на смену; под блокировкой (RLock) — порядок сохраняется."""
-        with self._lock:
-            state = self._compute()
-            if state != self._shown:
-                self._shown = state
+        """Сообщить о смене состояния один раз на смену; _on_state вызывается без удержания _lock."""
+        with self._notify_lock:
+            with self._lock:
+                state = self._compute()
+                changed = state != self._shown
+                if changed:
+                    self._shown = state
+                self._lock.notify_all()
+            if changed:
                 self._on_state(state)
-            self._lock.notify_all()

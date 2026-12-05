@@ -31,3 +31,19 @@ def test_hotkey_registers_and_busy_combo_reported() -> None:
     again = HotkeyListener("ctrl+alt+shift+f24", lambda: None)
     again.start()
     again.stop()
+
+
+@pytest.mark.parametrize(("text", "expected_vk"), [
+    ("ctrl+alt+space", 0x20),
+    ("ctrl+alt+pause", 0x13),
+    ("ctrl+alt+insert", 0x2D),
+    ("ctrl+alt+printscreen", 0x2C),
+])
+def test_parse_special_keys(text: str, expected_vk: int) -> None:
+    _, vk = parse_hotkey(text)
+    assert vk == expected_vk
+
+
+def test_stop_before_start_is_noop() -> None:
+    listener = HotkeyListener("ctrl+alt+r", lambda: None)
+    listener.stop()

@@ -22,6 +22,7 @@ class PortAudioHost:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
+        self._closed = False
         ensure_com()
         self._pa = pyaudio.PyAudio()
 
@@ -32,20 +33,37 @@ class PortAudioHost:
     def refresh(self) -> None:
         ensure_com()
         with self._lock:
-            self._pa.terminate()
+            try:
+                self._pa.terminate()
+            except Exception as exc:
+                log.warning("ошибка terminate при перезапуске PortAudio: %s", exc)
             self._pa = pyaudio.PyAudio()
         log.info("PortAudio перезапущен, список устройств обновлён")
 
     def close(self) -> None:
         with self._lock:
-            self._pa.terminate()
+            if self._closed:
+                return
+            self._closed = True
+            try:
+                self._pa.terminate()
+            except Exception as exc:
+                log.warning("ошибка закрытия PortAudio: %s", exc)
 
 
 def _find_device(pa: pyaudio.PyAudio, kind: SourceKind, hint: str) -> DeviceInfo:
     found: DeviceInfo
     if kind == "loopback":
-        found = pa.get_default_wasapi_loopback()
-        return found
+        if not hint:
+            found = pa.get_default_wasapi_loopback()
+            return found
+        wasapi = pa.get_host_api_info_by_type(pyaudio.paWASAPI)
+        for info in pa.get_device_info_generator_by_host_api(host_api_index=wasapi["index"]):
+            if int(info["maxInputChannels"]) > 0 and info.get("isLoopbackDevice") and hint.lower() in str(
+                    info["name"]).lower():
+                found = info
+                return found
+        raise LookupError(f"Нет устройства loopback WASAPI, в имени которого есть {hint!r}")
     if not hint:
         found = pa.get_default_wasapi_device(d_in=True)
         return found
@@ -96,11 +114,17 @@ class PyAudioSource:
     def stop(self) -> None:
         self._stop.set()
         if self._watchdog is not None:
-            self._watchdog.join()
-        if self._stream is not None:
-            self._stream.stop_stream()
-            self._stream.close()
-            self._stream = None
+            self._watchdog.join(2)
+        stream, self._stream = self._stream, None
+        if stream is not None:
+            try:
+                stream.stop_stream()
+            except (OSError, RuntimeError) as exc:
+                log.warning("%s: ошибка stop_stream: %s", self._kind, exc)
+            try:
+                stream.close()
+            except (OSError, RuntimeError) as exc:
+                log.warning("%s: ошибка close потока: %s", self._kind, exc)
 
     def _watch(self, on_error: Callable[[str], None]) -> None:
         """PortAudio молча останавливает поток при отключении устройства — сообщаем об этом."""

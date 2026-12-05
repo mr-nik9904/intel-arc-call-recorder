@@ -1,6 +1,7 @@
 """Эмбеддинги голоса (WeSpeaker ResNet34) по окнам кусков дорожки собеседников."""
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -47,6 +48,7 @@ class SpeakerEmbedder:
         if not config.validate():
             raise ValueError(f"Некорректная конфигурация эмбеддингов: {config}")
         self._extractor = sherpa_onnx.SpeakerEmbeddingExtractor(config)
+        self._lock = threading.Lock()
 
     def windows(self, chunk: SpeechChunk) -> list[VoiceWindow]:
         length_s = chunk.samples.size / _RATE
@@ -57,10 +59,11 @@ class SpeakerEmbedder:
         return result
 
     def _embed(self, samples: Samples) -> Samples:
-        stream = self._extractor.create_stream()
-        stream.accept_waveform(_RATE, samples)
-        stream.input_finished()
-        vector = np.asarray(self._extractor.compute(stream), dtype=np.float32)
+        with self._lock:
+            stream = self._extractor.create_stream()
+            stream.accept_waveform(_RATE, samples)
+            stream.input_finished()
+            vector = np.asarray(self._extractor.compute(stream), dtype=np.float32)
         norm = float(np.linalg.norm(vector))
         if norm == 0.0:
             raise ValueError("нулевой эмбеддинг голоса")

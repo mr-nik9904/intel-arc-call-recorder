@@ -66,10 +66,10 @@ class TrayIcon:
         self._lock = threading.Lock()
         menu = pystray.Menu(
             pystray.MenuItem(lambda item: self._toggle_text(hotkey), lambda: on_toggle(), default=True),
-            pystray.MenuItem(lambda item: "Продолжить запись" if self._paused else "Пауза", lambda: on_pause(),
+            pystray.MenuItem(lambda item: self._pause_text(), lambda: on_pause(),
                              visible=lambda item: self._recording()),
             pystray.MenuItem("Открыть последнюю расшифровку", lambda: on_open_last(),
-                             enabled=lambda item: self._has_last),
+                             enabled=lambda item: self._has_last_transcript()),
             pystray.MenuItem("Папка записей", lambda: on_open_folder()),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Выход", self._quit),
@@ -110,7 +110,8 @@ class TrayIcon:
                 self._icon.icon = image
 
     def set_has_last(self, value: bool) -> None:
-        self._has_last = value
+        with self._lock:
+            self._has_last = value
         self._icon.update_menu()
 
     def notify(self, title: str, text: str) -> None:
@@ -121,12 +122,23 @@ class TrayIcon:
             log.warning("уведомление не показано: %s", exc)
 
     def _recording(self) -> bool:
-        return self._state == "recording"
+        with self._lock:
+            return self._state == "recording"
+
+    def _has_last_transcript(self) -> bool:
+        with self._lock:
+            return self._has_last
+
+    def _pause_text(self) -> str:
+        with self._lock:
+            return "Продолжить запись" if self._paused else "Пауза"
 
     def _toggle_text(self, hotkey: str) -> str:
-        if self._state == "recording":
+        with self._lock:
+            state = self._state
+        if state == "recording":
             return f"Остановить запись ({hotkey})"
-        if self._state == "finalizing":
+        if state == "finalizing":
             return "Собираю расшифровку…"
         return f"Начать запись ({hotkey})"
 

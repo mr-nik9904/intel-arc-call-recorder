@@ -16,7 +16,7 @@ from call_recorder.models import SpeechChunk, Track
 from call_recorder.pause import PauseLog
 from call_recorder.recorder import Recorder
 from call_recorder.segment_store import SegmentStore
-from call_recorder.session import Session, create_session
+from call_recorder.session import Session, create_session, write_state
 from call_recorder.speakers import WindowSource
 from call_recorder.timeline import TrackTimeline
 from call_recorder.track_pipeline import TrackPipeline
@@ -72,14 +72,51 @@ class CallSession:
     def start(self) -> None:
         run = _Started(create_session(self._cfg.recordings_dir, datetime.now()), self._transcriber, self._embedder,
                        self._cfg.min_speech_rms)
-        self._run = run
         pauses = PauseLog(run.session.pauses_path)
-        self._recorder = Recorder(self._pipeline(run.session, "mic", run.asr.submit, pauses),
-                                  self._pipeline(run.session, "sys", run.submit_remote, pauses),
-                                  self._clock, device_changed=self._device_changed, refresh_host=self._refresh_host,
-                                  pauses=pauses)
-        self._recorder.start()
+        mic_pipe: TrackPipeline | None = None
+        sys_pipe: TrackPipeline | None = None
+        try:
+            mic_pipe = self._pipeline(run.session, "mic", run.asr.submit, pauses)
+            sys_pipe = self._pipeline(run.session, "sys", run.submit_remote, pauses)
+            recorder = Recorder(mic_pipe, sys_pipe, self._clock, device_changed=self._device_changed,
+                                refresh_host=self._refresh_host, pauses=pauses)
+            recorder.start()
+        except Exception as exc:
+            self._cleanup_failed_start(run, pauses, mic_pipe, sys_pipe, str(exc))
+            raise
+        self._run = run
+        self._recorder = recorder
         log.info("созвон пишется в %s", run.session.root)
+
+    def _cleanup_failed_start(self, run: _Started, pauses: PauseLog, mic: TrackPipeline | None,
+                              sys: TrackPipeline | None, reason: str) -> None:
+        for pipe in (mic, sys):
+            if pipe is not None:
+                try:
+                    pipe.stop()
+                except Exception:
+                    log.exception("ошибка очистки дорожки после сбоя старта")
+        pauses.close()
+        for worker in (run.asr, run.voice):
+            worker.finish(5.0)
+        run.store.close()
+        run.voices.close()
+        try:
+            write_state(run.session, "failed", reason)
+        except Exception:
+            log.exception("не удалось пометить неудавшуюся сессию failed")
+
+    @property
+    def paused(self) -> bool:
+        return self._recorder is not None and self._recorder.paused
+
+    @property
+    def paused_since(self) -> float | None:
+        return self._recorder.paused_since if self._recorder is not None else None
+
+    @property
+    def last_speech_at(self) -> float:
+        return self._recorder.last_speech_at if self._recorder is not None else 0.0
 
     def stop(self) -> float:
         if self._recorder is None:
@@ -93,13 +130,13 @@ class CallSession:
         return self._recorder.toggle_pause()
 
     def park(self) -> None:
-        """Распознавание недоступно: закрыть хранилища, сессию оставить незавершённой —
+        """Распознавание недоступно или выход во время записи: закрыть хранилища, сессию оставить незавершённой —
         при следующем запуске с рабочей моделью она расшифруется целиком."""
         run = self._run
         if run is None:
             raise RuntimeError("Созвон не начат")
         for worker in (run.asr, run.voice):
-            worker.finish(WORKER_TIMEOUT_S)
+            worker.finish(10.0)
         run.store.close()
         run.voices.close()
         log.warning("созвон %s отложен до следующего запуска", run.session.root.name)
@@ -109,14 +146,14 @@ class CallSession:
         run = self._run
         if run is None:
             raise RuntimeError("Созвон не начат")
-        failed = 0
-        for worker in (run.asr, run.voice):
-            if not worker.finish(WORKER_TIMEOUT_S):
-                failed += worker.pending
-        failed += run.asr.failed
+        asr_failed = run.asr.failed
+        if not run.asr.finish(WORKER_TIMEOUT_S):
+            asr_failed += run.asr.pending
+        if not run.voice.finish(WORKER_TIMEOUT_S):
+            log.warning("voice: не успел обработать %d кусков за %.0f с", run.voice.pending, WORKER_TIMEOUT_S)
         run.store.close()
         run.voices.close()
-        return finalize(run.session, self._cfg.output_dir, num_speakers, failed, self._cfg.echo_similarity,
+        return finalize(run.session, self._cfg.output_dir, num_speakers, asr_failed, self._cfg.echo_similarity,
                         self._quiet_notes(run.quiet))
 
     def _quiet_notes(self, quiet: QuietCounter) -> tuple[str, ...]:

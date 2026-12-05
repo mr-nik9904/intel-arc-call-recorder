@@ -68,3 +68,13 @@ def test_empty_recording_is_valid_wav(tmp_path: Path) -> None:
     writer.close()
     samples, rate = read_wav(tmp_path / "a.wav")
     assert (len(samples), rate) == (0, RATE)
+
+
+def test_write_silence_writes_exact_zero_samples(tmp_path: Path) -> None:
+    writer = StreamingWavWriter(tmp_path / "silent.wav")
+    writer.write_silence(RATE * 10 + 123)
+    writer.close()
+    samples, rate = read_wav(tmp_path / "silent.wav")
+    assert rate == RATE
+    assert samples.size == RATE * 10 + 123
+    assert np.all(samples == 0.0)

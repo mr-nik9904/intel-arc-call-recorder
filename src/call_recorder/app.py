@@ -59,7 +59,8 @@ class App:
         self._tray.run()
 
     def _toggle(self) -> None:
-        self._controller.toggle()
+        # Не блокируем поток Windows-сообщений хоткея и UI трея во время старта/открытия устройств
+        threading.Thread(target=self._controller.toggle, name="toggle", daemon=True).start()
 
     def _toggle_pause(self) -> None:
         call = self._controller.current()
@@ -72,16 +73,27 @@ class App:
             return
         self._tray.set_paused(paused)
 
+    def _create_asr_engine(self) -> OpenVinoWhisper:
+        model_path = self._models / ASR_MODEL
+        try:
+            return OpenVinoWhisper(model_path, self._cfg.asr_device, "ru")
+        except Exception as exc:
+            if self._cfg.asr_device != "GPU":
+                raise
+            log.warning("OpenVINO GPU недоступна (%s), пробую CPU", exc)
+            engine = OpenVinoWhisper(model_path, "CPU", "ru")
+            self._tray.notify("Переключено на CPU", "Intel GPU недоступна — распознавание работает на процессоре.")
+            return engine
+
     def _load_and_recover(self) -> None:
-        problem = load_engine(self._asr, lambda: OpenVinoWhisper(self._models / ASR_MODEL, self._cfg.asr_device, "ru"))
+        problem = load_engine(self._asr, self._create_asr_engine)
         if problem is not None:
             self._tray.notify("Распознавание недоступно", f"{problem}. Записи сохраняются и расшифруются позже.")
             return
         if not self._unfinished:
             return
         self._tray.notify("Дособираю незавершённый созвон…", f"Найдено: {len(self._unfinished)}")
-        embedder = SpeakerEmbedder(self._models / "wespeaker_resnet34.onnx")
-        ready = recover_sessions(self._unfinished, self._cfg.output_dir, self._asr, embedder,
+        ready = recover_sessions(self._unfinished, self._cfg.output_dir, self._asr, self._embedder,
                                  self._models / "silero_vad.onnx", self._cfg.echo_similarity)
         for path in ready:
             self._done(path)
@@ -134,10 +146,17 @@ class App:
     def _quit(self) -> None:
         call = self._controller.current()
         if call is not None:
-            # Файлы закрываются сразу; текст дособерётся при следующем запуске
-            call.stop()
+            # Файлы и воркеры закрываются чисто; текст дособерётся при следующем запуске
+            try:
+                call.stop()
+                call.park()
+            except Exception:
+                log.exception("ошибка остановки записи при выходе")
         self._hotkey.stop()
         self._dialog.stop()
+        if call is None:
+            self._controller.wait_idle(10.0)
+        self._host.close()
 
 
 def main() -> None:
@@ -152,4 +171,9 @@ def main() -> None:
     except ConfigError as exc:
         log.error("config.toml: %s", exc)
         cfg, problem = default_config(), str(exc)
-    App(cfg, problem).run()
+    try:
+        App(cfg, problem).run()
+    except Exception as exc:
+        log.exception("критическая ошибка запуска")
+        log_path = app_data_dir() / "logs" / "app.log"
+        show_message(f"Не удалось запустить Call Recorder:\n{exc}\n\nПодробности: {log_path}")

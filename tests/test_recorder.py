@@ -64,3 +64,32 @@ def test_pause_and_resume_are_journaled(tmp_path: Path, vad_model: Path) -> None
     [(start, end)] = read_pauses(tmp_path / "pauses.jsonl", duration_s=10.0)
     assert 0.2 < start < 0.6
     assert 0.4 < end - start < 0.8
+
+
+def test_device_switch_failure_still_resumes_tracks(tmp_path: Path, vad_model: Path) -> None:
+    """Сбой refresh_host не оставляет обе дорожки навсегда закрытыми."""
+    mic_sources = [ScriptedSource(), ScriptedSource()]
+    sys_sources = [ScriptedSource(), ScriptedSource()]
+    switched = False
+
+    def changed() -> bool:
+        nonlocal switched
+        if not switched:
+            switched = True
+            return True
+        return False
+
+    def broken_refresh() -> None:
+        raise OSError("PortAudio busy")
+
+    mic_pipe = TrackPipeline("mic", lambda: mic_sources.pop(0), StreamingWavWriter(tmp_path / "mic.wav"),
+                             Segmenter("mic", vad_model), lambda _: None, TrackTimeline(time.monotonic), time.monotonic)
+    sys_pipe = TrackPipeline("sys", lambda: sys_sources.pop(0), StreamingWavWriter(tmp_path / "sys.wav"),
+                             Segmenter("sys", vad_model), lambda _: None, TrackTimeline(time.monotonic), time.monotonic)
+    recorder = Recorder(mic_pipe, sys_pipe, time.monotonic, tick_s=0.05, device_changed=changed,
+                        refresh_host=broken_refresh)
+    recorder.start()
+    time.sleep(0.25)
+    recorder.stop()
+    assert mic_sources == []
+    assert sys_sources == []

@@ -111,3 +111,42 @@ def test_rate_change_mid_stream_does_not_crash() -> None:
     _feed(tl, clock, 1.0, STEREO_48K)
     _feed(tl, clock, 1.0, AudioFormat(44100, 2, "int16"))
     assert abs(tl.emitted_s - 2.0) < 0.1
+
+
+def test_pad_silence_handles_sleep_gap_without_allocating() -> None:
+    clock = Clock()
+    tl = TrackTimeline(clock)
+    tl.start(0.0)
+    _feed(tl, clock, 1.0, STEREO_48K)
+    clock.now += 7200.0  # ноутбук спал 2 часа
+    gap_samples = tl.pad_silence_to_now()
+    assert 7198 * 16000 <= gap_samples <= 7200 * 16000
+    assert 7199.0 <= tl.emitted_s <= 7201.0
+
+
+def test_push_split_returns_gap_separately_after_sleep() -> None:
+    clock = Clock()
+    tl = TrackTimeline(clock)
+    tl.start(0.0)
+    _feed(tl, clock, 1.0, STEREO_48K)
+    clock.now += 3600.0
+    gap, samples = tl.push_split(_pcm(0.1, STEREO_48K), STEREO_48K, at=clock.now)
+    assert gap > 3500 * 16000
+    assert samples.size < 4000
+    assert abs(tl.emitted_s - 3601.0) < 0.2
+
+
+def test_multichannel_downmix_does_not_dilute_with_silent_channels() -> None:
+    clock = Clock()
+    tl = TrackTimeline(clock)
+    tl.start(0.0)
+    fmt = AudioFormat(16000, 6, "int16")
+    n = 1600
+    t = np.arange(n) / 16000
+    tone = (0.5 * np.sin(2 * np.pi * 300 * t) * 32767).astype("<i2")
+    frames = np.zeros((n, 6), dtype="<i2")
+    frames[:, 0] = tone
+    frames[:, 1] = tone
+    clock.now = 0.1
+    out = tl.push(frames.tobytes(), fmt, at=clock.now)
+    assert float(np.abs(out).max()) > 0.45

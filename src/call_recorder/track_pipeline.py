@@ -5,11 +5,10 @@
 """
 from __future__ import annotations
 
+import contextlib
 import logging
 import queue
 from collections.abc import Callable
-
-import numpy as np
 
 from call_recorder.audio_source import AudioFormat, AudioSource
 from call_recorder.models import Samples, SpeechChunk, Track
@@ -19,6 +18,7 @@ from call_recorder.wav_writer import StreamingWavWriter
 
 log = logging.getLogger("track")
 REOPEN_INTERVAL_S = 2.0
+_MAX_INCOMING = 500
 
 
 class TrackPipeline:
@@ -34,12 +34,25 @@ class TrackPipeline:
         self._clock = clock
         # Пауза: звук, пришедший в этот момент, заменяется тишиной (длина дорожки не меняется)
         self._muted = muted
-        self._incoming: queue.SimpleQueue[tuple[bytes, AudioFormat, float]] = queue.SimpleQueue()
+        self._incoming: queue.Queue[tuple[bytes, AudioFormat, float]] = queue.Queue(maxsize=_MAX_INCOMING)
         self._source: AudioSource | None = None
         self._broken: str | None = None
         self._last_open = 0.0
+        self._last_speech_at = 0.0
+        self._last_drop_log = 0.0
+        self._fail_streak = 0
+
+    @property
+    def last_speech_at(self) -> float:
+        return self._last_speech_at
+
+    @property
+    def needs_host_refresh(self) -> bool:
+        """True, если устройство падает подряд без смены дефолтного ID — пора перезапустить PortAudio."""
+        return self._broken is not None and self._fail_streak >= 2
 
     def start(self, t0: float) -> None:
+        self._last_speech_at = t0
         self._timeline.start(t0)
         self._open()
 
@@ -50,12 +63,14 @@ class TrackPipeline:
             log.warning("%s: %s — переоткрываю устройство", self._track, self._broken)
             self._close_source()
             self._open()
-        self._consume(self._timeline.pad_to_now())
+        self._consume_silence(self._timeline.pad_silence_to_now())
 
     def suspend(self) -> None:
         """Закрыть устройство (перед перезапуском PortAudio при смене устройств)."""
         self._drain()
         self._close_source()
+        # Помечаем как временно сломанную: если refresh_host упадёт и resume не дойдёт, tick переоткроет сам
+        self._broken = "переключение устройств"
 
     def resume(self) -> None:
         self._open()
@@ -67,21 +82,38 @@ class TrackPipeline:
             self._submit(chunk)
         self._wav.close()
 
+    def _enqueue(self, data: bytes, fmt: AudioFormat) -> None:
+        item = (data, fmt, self._clock())
+        try:
+            self._incoming.put_nowait(item)
+        except queue.Full:
+            with contextlib.suppress(queue.Empty):
+                self._incoming.get_nowait()
+            with contextlib.suppress(queue.Full):
+                self._incoming.put_nowait(item)
+            now = self._clock()
+            if now - self._last_drop_log >= 5.0:
+                self._last_drop_log = now
+                log.warning("%s: очередь захвата переполнена, старый кадр отброшен", self._track)
+
     def _open(self) -> None:
         self._last_open = self._clock()
         try:
             source = self._factory()
             fmt = source.format
-            source.start(lambda data: self._incoming.put((data, fmt, self._clock())), self._on_error)
+            source.start(lambda data: self._enqueue(data, fmt), self._on_error)
         except (OSError, LookupError, RuntimeError) as exc:
             self._source, self._broken = None, f"устройство недоступно ({exc})"
+            self._fail_streak += 1
             log.error("%s: не удалось открыть устройство: %s", self._track, exc)
             return
         self._source, self._broken = source, None
+        self._fail_streak = 0
         log.info("%s: устройство открыто, %d Гц, %d кан.", self._track, fmt.rate, fmt.channels)
 
     def _on_error(self, message: str) -> None:
         self._broken = message
+        self._fail_streak += 1
 
     def _close_source(self) -> None:
         if self._source is None:
@@ -98,14 +130,25 @@ class TrackPipeline:
                 data, fmt, at = self._incoming.get_nowait()
             except queue.Empty:
                 return
-            samples = self._timeline.push(data, fmt, at)
+            gap, samples = self._timeline.push_split(data, fmt, at)
             if self._muted is not None and self._muted(at):
-                samples = np.zeros_like(samples)
+                self._consume_silence(gap + samples.size)
+                continue
+            self._consume_silence(gap)
             self._consume(samples)
+
+    def _consume_silence(self, n_samples: int) -> None:
+        if n_samples <= 0:
+            return
+        self._wav.write_silence(n_samples)
+        for chunk in self._segmenter.skip_silence(n_samples):
+            self._last_speech_at = self._clock()
+            self._submit(chunk)
 
     def _consume(self, samples: Samples) -> None:
         if samples.size == 0:
             return
         self._wav.write(samples)
         for chunk in self._segmenter.feed(samples):
+            self._last_speech_at = self._clock()
             self._submit(chunk)

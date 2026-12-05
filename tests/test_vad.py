@@ -64,3 +64,18 @@ def test_short_phrase_after_digital_silence_of_loopback_is_kept(vad_model: Path)
     chunks = _run(Segmenter("sys", vad_model), load_fixture("live_loopback_start.wav"))
     assert chunks
     assert chunks[0].start < 3.6
+
+
+def test_skip_silence_is_fast_and_preserves_timestamps(vad_model: Path) -> None:
+    """Многочасовая тишина (сон ноутбука) не гоняется через Silero и не сбивает таймкоды."""
+    import time
+
+    seg = Segmenter("sys", vad_model)
+    started = time.perf_counter()
+    skipped = seg.skip_silence(3600 * 16000)
+    elapsed = time.perf_counter() - started
+    assert skipped == []
+    assert elapsed < 1.0
+    after = _run(seg, np.concatenate([silence(1), load_fixture("ru_irina_a.wav"), silence(1)]))
+    assert len(after) == 1
+    assert abs(after[0].start - 3601.0) < 0.6

@@ -130,3 +130,35 @@ def test_paused_audio_is_silent_on_disk_and_not_transcribed(tmp_path: Path, vad_
     assert chunks == []
     assert abs(samples.size / 16000 - 8.0) < 0.6
     assert float(np.abs(samples).max()) < 0.01
+
+
+def test_suspend_without_resume_recovers_on_next_tick(tmp_path: Path, vad_model: Path) -> None:
+    """Если refresh_host упал после suspend(), дорожка сама переоткроется на тике."""
+    clock, chunks = Clock(), []
+    first, second = ScriptedSource(), ScriptedSource()
+    pipe = _pipeline(tmp_path, vad_model, [first, second], clock, chunks)
+    pipe.start(clock.now)
+    pipe.suspend()
+    assert first.stopped
+    clock.now += 2.5
+    pipe.tick()
+    _play(pipe, second, clock, silence(1))
+    pipe.stop()
+    assert second.stopped
+
+
+def test_long_sleep_gap_does_not_freeze_pipeline(tmp_path: Path, vad_model: Path) -> None:
+    """После сна ноутбука (10 мин) тик не вешает поток и сохраняет таймкоды."""
+    import time
+
+    clock, source, chunks = Clock(), ScriptedSource(), []
+    pipe = _pipeline(tmp_path, vad_model, [source], clock, chunks)
+    pipe.start(clock.now)
+    clock.now += 600.0
+    started = time.perf_counter()
+    pipe.tick()
+    assert time.perf_counter() - started < 2.0
+    _play(pipe, source, clock, np.concatenate([silence(1), load_fixture("ru_irina_a.wav"), silence(1)]))
+    pipe.stop()
+    assert len(chunks) == 1
+    assert 599.5 <= chunks[0].start <= 602.0
