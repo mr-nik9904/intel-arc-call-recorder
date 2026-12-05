@@ -78,3 +78,16 @@ def test_write_silence_writes_exact_zero_samples(tmp_path: Path) -> None:
     assert rate == RATE
     assert samples.size == RATE * 10 + 123
     assert np.all(samples == 0.0)
+
+
+def test_iter_wav_chunks_streams_with_offset(tmp_path: Path) -> None:
+    from call_recorder.wav_writer import iter_wav_chunks
+
+    audio = _sine(3)
+    writer = StreamingWavWriter(tmp_path / "stream.wav")
+    _write_in_chunks(writer, audio)
+    writer.close()
+    parts = [chunk for chunk, _ in iter_wav_chunks(tmp_path / "stream.wav", start_sample=RATE, chunk_samples=RATE // 2)]
+    assert len(parts) == 4
+    rebuilt = np.concatenate(parts)
+    assert np.allclose(rebuilt, audio[RATE:], atol=1 / 32767)

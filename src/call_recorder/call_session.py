@@ -12,6 +12,7 @@ from call_recorder.audio_source import AudioSource
 from call_recorder.chunk_worker import ChunkWorker
 from call_recorder.config import Config
 from call_recorder.finalize import finalize
+from call_recorder.i18n import strings
 from call_recorder.models import SpeechChunk, Track
 from call_recorder.pause import PauseLog
 from call_recorder.recorder import Recorder
@@ -33,7 +34,7 @@ class _Started:
     """Всё, что живёт только во время одного созвона."""
 
     def __init__(self, session: Session, transcriber: Transcriber, embedder: WindowSource,
-                 min_rms: float) -> None:
+                 min_rms: dict[Track, float]) -> None:
         self.session = session
         self.store = SegmentStore(session.segments_path)
         self.voices = VoiceStore(session.voices_path)
@@ -70,8 +71,9 @@ class CallSession:
         return self._run.session
 
     def start(self) -> None:
+        rms_map: dict[Track, float] = {"mic": self._cfg.effective_rms("mic"), "sys": self._cfg.effective_rms("sys")}
         run = _Started(create_session(self._cfg.recordings_dir, datetime.now()), self._transcriber, self._embedder,
-                       self._cfg.min_speech_rms)
+                       rms_map)
         pauses = PauseLog(run.session.pauses_path)
         mic_pipe: TrackPipeline | None = None
         sys_pipe: TrackPipeline | None = None
@@ -154,15 +156,16 @@ class CallSession:
         run.store.close()
         run.voices.close()
         return finalize(run.session, self._cfg.output_dir, num_speakers, asr_failed, self._cfg.echo_similarity,
-                        self._quiet_notes(run.quiet))
+                        self._quiet_notes(run.quiet), ui_lang=self._cfg.ui_language,
+                        output_format=self._cfg.output_format)
 
     def _quiet_notes(self, quiet: QuietCounter) -> tuple[str, ...]:
         dropped, total = quiet.quiet("mic"), quiet.total("mic")
+        mic_rms = self._cfg.effective_rms("mic")
         if total and dropped / total > 0.3:
-            log.warning("микрофон: %d из %d фраз тише порога %.4f", dropped, total, self._cfg.min_speech_rms)
+            log.warning("микрофон: %d из %d фраз тише порога %.4f", dropped, total, mic_rms)
         if quiet.all_quiet("mic"):
-            return (f"Микрофон: все {total} фраз тише порога распознавания — проверьте уровень микрофона "
-                    f"или уменьшите min_speech_rms в config.toml (сейчас {self._cfg.min_speech_rms}).",)
+            return (strings(self._cfg.ui_language).quiet_mic_fmt.format(total=total, rms=mic_rms),)
         return ()
 
     def _pipeline(self, session: Session, track: Track, submit: Callable[[SpeechChunk], None],

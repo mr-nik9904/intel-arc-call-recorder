@@ -9,15 +9,12 @@ import pystray
 from PIL import Image, ImageDraw
 
 from call_recorder.controller import ControllerState
+from call_recorder.i18n import strings
 
 log = logging.getLogger("tray")
 # Цвет значка по состоянию: ожидание / запись / обработка
 _COLORS: dict[ControllerState, tuple[int, int, int]] = {
     "idle": (148, 163, 184), "recording": (239, 68, 68), "finalizing": (245, 158, 11)}
-_TITLES: dict[ControllerState, str] = {
-    "idle": "Call Recorder — ожидание", "recording": "Call Recorder — идёт запись",
-    "finalizing": "Call Recorder — собираю расшифровку"}
-_PAUSED_TITLE = "Call Recorder — пауза"
 BLINK_S = 0.5
 
 
@@ -58,23 +55,34 @@ class _Blinker:
 class TrayIcon:
     def __init__(self, hotkey: str, on_toggle: Callable[[], None], on_pause: Callable[[], None],
                  on_open_last: Callable[[], None], on_open_folder: Callable[[], None],
-                 on_quit: Callable[[], None]) -> None:
+                 on_quit: Callable[[], None], ui_lang: str = "ru",
+                 on_open_config: Callable[[], None] | None = None,
+                 on_open_logs: Callable[[], None] | None = None) -> None:
+        self._tr = strings(ui_lang)
+        self._titles: dict[ControllerState, str] = {
+            "idle": self._tr.tray_idle,
+            "recording": self._tr.tray_recording,
+            "finalizing": self._tr.tray_finalizing,
+        }
         self._state: ControllerState = "idle"
         self._paused = False
         self._has_last = False
         self._on_quit = on_quit
         self._lock = threading.Lock()
-        menu = pystray.Menu(
+        items: list[pystray.MenuItem] = [
             pystray.MenuItem(lambda item: self._toggle_text(hotkey), lambda: on_toggle(), default=True),
             pystray.MenuItem(lambda item: self._pause_text(), lambda: on_pause(),
                              visible=lambda item: self._recording()),
-            pystray.MenuItem("Открыть последнюю расшифровку", lambda: on_open_last(),
+            pystray.MenuItem(self._tr.menu_open_last, lambda: on_open_last(),
                              enabled=lambda item: self._has_last_transcript()),
-            pystray.MenuItem("Папка записей", lambda: on_open_folder()),
-            pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Выход", self._quit),
-        )
-        self._icon = pystray.Icon("call-recorder", _icon("idle"), _TITLES["idle"], menu)
+            pystray.MenuItem(self._tr.menu_open_folder, lambda: on_open_folder()),
+        ]
+        if on_open_config is not None:
+            items.append(pystray.MenuItem(self._tr.menu_open_config, lambda: on_open_config()))
+        if on_open_logs is not None:
+            items.append(pystray.MenuItem(self._tr.menu_open_logs, lambda: on_open_logs()))
+        items.extend([pystray.Menu.SEPARATOR, pystray.MenuItem(self._tr.menu_quit, self._quit)])
+        self._icon = pystray.Icon("call-recorder", _icon("idle"), self._titles["idle"], pystray.Menu(*items))
         self._blinker = _Blinker(self._show)
 
     def run(self) -> None:
@@ -97,11 +105,11 @@ class TrayIcon:
     def _redraw(self) -> None:
         if self._paused:
             self._blinker.start()
-            self._icon.title = _PAUSED_TITLE
+            self._icon.title = self._tr.tray_paused
         else:
             self._blinker.stop()
             self._icon.icon = _icon(self._state)
-            self._icon.title = _TITLES[self._state]
+            self._icon.title = self._titles[self._state]
         self._icon.update_menu()
 
     def _show(self, image: Image.Image) -> None:
@@ -131,16 +139,16 @@ class TrayIcon:
 
     def _pause_text(self) -> str:
         with self._lock:
-            return "Продолжить запись" if self._paused else "Пауза"
+            return self._tr.menu_resume if self._paused else self._tr.menu_pause
 
     def _toggle_text(self, hotkey: str) -> str:
         with self._lock:
             state = self._state
         if state == "recording":
-            return f"Остановить запись ({hotkey})"
+            return self._tr.menu_stop_fmt.format(hotkey=hotkey)
         if state == "finalizing":
-            return "Собираю расшифровку…"
-        return f"Начать запись ({hotkey})"
+            return self._tr.menu_finalizing
+        return self._tr.menu_start_fmt.format(hotkey=hotkey)
 
     def _quit(self) -> None:
         self._blinker.stop()

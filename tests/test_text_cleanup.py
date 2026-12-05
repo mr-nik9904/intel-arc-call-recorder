@@ -28,3 +28,24 @@ def test_whisper_hallucinations_detected() -> None:
 def test_real_speech_is_not_hallucination() -> None:
     for text in ("Спасибо, понял", "Продолжаем обсуждение бюджета", "Субботу не трогаем"):
         assert not is_hallucination(text), text
+
+
+def test_extended_hallucinations_and_repetition_loops_detected() -> None:
+    for text in (
+        "[Музыка]",
+        "[Music]",
+        "Спасибо за внимание!",
+        "Thanks for watching!",
+        "Subtitles by Amara.org",
+        "да да да да да да",
+        "спасибо спасибо спасибо спасибо спасибо",
+    ):
+        assert is_hallucination(text), text
+
+
+def test_hallucination_tail_stripped_from_real_sentence() -> None:
+    from call_recorder.text_cleanup import clean_text
+
+    assert clean_text("Хорошо, договорились. Продолжение следует...") == "Хорошо, договорились."
+    assert clean_text("We ship on Friday. Thanks for watching!") == "We ship on Friday."
+    assert clean_text("Обычная фраза без мусора.") == "Обычная фраза без мусора."

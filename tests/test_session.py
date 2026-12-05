@@ -46,3 +46,20 @@ def test_folder_with_corrupt_meta_is_skipped_not_crash(tmp_path: Path) -> None:
 
 def test_missing_recordings_dir_means_nothing_unfinished(tmp_path: Path) -> None:
     assert find_unfinished(tmp_path / "нет") == []
+
+
+def test_prune_old_sessions_removes_only_expired_done(tmp_path: Path) -> None:
+    from call_recorder.session import prune_old_sessions
+
+    old_done = create_session(tmp_path, datetime(2026, 10, 1, 10, 0, 0))
+    write_state(old_done, "done")
+    old_failed = create_session(tmp_path, datetime(2026, 10, 2, 10, 0, 0))
+    write_state(old_failed, "failed", error="err")
+    fresh_done = create_session(tmp_path, datetime(2026, 11, 18, 10, 0, 0))
+    write_state(fresh_done, "done")
+
+    removed = prune_old_sessions(tmp_path, keep_days=30, now=datetime(2026, 11, 20, 12, 0, 0))
+    assert removed == 1
+    assert not old_done.root.exists()
+    assert old_failed.root.exists()
+    assert fresh_done.root.exists()

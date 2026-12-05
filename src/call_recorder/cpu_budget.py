@@ -1,7 +1,8 @@
-"""Ограничение нагрузки на процессор, чтобы ноутбук не перегревался.
+"""Ограничение нагрузки на процессор для вычислительных воркеров без замедления аудиозахвата.
 
-По умолчанию берём 60% логических ядер (на Core Ultra 7 155H это 13 из 22) и понижаем приоритет,
-чтобы остальные программы не тормозили. Долю можно поменять переменной LBS_CPU_SHARE (0.1–1.0).
+Вместо общепроцессного affinity (который мешает WASAPI-потокам и гибридным P/E-ядрам)
+выставляем бюджет потоков для OpenMP/OpenVINO и понижаем приоритет только фоновых воркеров.
+Долю ядер можно задать переменной CALL_RECORDER_CPU_SHARE (0.1–1.0).
 """
 from __future__ import annotations
 
@@ -12,15 +13,20 @@ import sys
 
 log = logging.getLogger("cpu")
 DEFAULT_SHARE = 0.6
-BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
+THREAD_PRIORITY_BELOW_NORMAL = -1
 
 
 def cpu_share() -> float:
-    raw = os.environ.get("LBS_CPU_SHARE", str(DEFAULT_SHARE))
+    raw = os.environ.get("CALL_RECORDER_CPU_SHARE")
+    if raw is None and "LBS_CPU_SHARE" in os.environ:
+        raw = os.environ["LBS_CPU_SHARE"]
+        log.warning("переменная LBS_CPU_SHARE устарела, используйте CALL_RECORDER_CPU_SHARE")
+    if raw is None:
+        return DEFAULT_SHARE
     try:
         value = float(raw)
     except ValueError:
-        log.warning("LBS_CPU_SHARE=%r не число, беру %.1f", raw, DEFAULT_SHARE)
+        log.warning("CALL_RECORDER_CPU_SHARE=%r не число, беру %.1f", raw, DEFAULT_SHARE)
         return DEFAULT_SHARE
     return min(1.0, max(0.1, value))
 
@@ -30,20 +36,19 @@ def cpu_threads() -> int:
 
 
 def apply_process_limits() -> None:
-    """Приоритет «ниже среднего» и привязка к первым N ядрам (только Windows)."""
+    """Ограничить число потоков вычислительных библиотек, не снижая приоритет аудиозахвата."""
+    threads = str(cpu_threads())
+    os.environ.setdefault("OMP_NUM_THREADS", threads)
+    os.environ.setdefault("OPENVINO_NUM_THREADS", threads)
+    log.info("бюджет вычислительных потоков: %s из %s", threads, os.cpu_count())
+
+
+def lower_current_thread_priority() -> None:
+    """Понизить приоритет текущего фонового потока (ASR/эмбеддинги), не затрагивая WASAPI."""
     if sys.platform != "win32":
         return
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    # Псевдо-хендл -1 нельзя обрезать до int32 — задаём типы явно
-    kernel32.GetCurrentProcess.restype = ctypes.c_void_p
-    kernel32.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
-    kernel32.SetProcessAffinityMask.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
-    handle = kernel32.GetCurrentProcess()
-    if not kernel32.SetPriorityClass(handle, BELOW_NORMAL_PRIORITY_CLASS):
-        log.warning("не удалось понизить приоритет, код %d", ctypes.get_last_error())
-        return
-    mask = (1 << cpu_threads()) - 1
-    if not kernel32.SetProcessAffinityMask(handle, mask):
-        log.warning("не удалось ограничить ядра, код %d", ctypes.get_last_error())
-        return
-    log.info("лимит процессора: %d из %d потоков, приоритет ниже среднего", cpu_threads(), os.cpu_count())
+    kernel32.GetCurrentThread.restype = ctypes.c_void_p
+    kernel32.SetThreadPriority.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    if not kernel32.SetThreadPriority(kernel32.GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL):
+        log.warning("не удалось понизить приоритет потока, код %d", ctypes.get_last_error())

@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import struct
 import wave
+from collections.abc import Iterator
 from pathlib import Path
 
 import numpy as np
@@ -111,3 +112,23 @@ def read_wav(path: Path) -> tuple[Samples, int]:
             raise ValueError(f"{path}: нужен WAV 16 бит моно")
         raw = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2")
         return (raw.astype(np.float32) / 32768.0), w.getframerate()
+
+
+def iter_wav_chunks(path: Path, start_sample: int = 0,
+                    chunk_samples: int = 16000 * 30) -> Iterator[tuple[Samples, int]]:
+    """Стриминговое чтение WAV чанками без загрузки многочасового файла целиком в память."""
+    with wave.open(str(path)) as w:
+        if w.getnchannels() != 1 or w.getsampwidth() != BYTES_PER_SAMPLE:
+            raise ValueError(f"{path}: нужен WAV 16 бит моно")
+        rate = w.getframerate()
+        total = w.getnframes()
+        pos = max(0, min(start_sample, total))
+        if pos:
+            w.setpos(pos)
+        while pos < total:
+            to_read = min(chunk_samples, total - pos)
+            raw = np.frombuffer(w.readframes(to_read), dtype="<i2")
+            if raw.size == 0:
+                break
+            pos += raw.size
+            yield (raw.astype(np.float32) / 32768.0), rate

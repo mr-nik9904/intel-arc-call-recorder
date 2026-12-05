@@ -67,3 +67,11 @@ def test_tiny_cluster_absorbed() -> None:
 
 def test_no_windows_no_turns() -> None:
     assert cluster_turns([], num_speakers=None) == []
+
+
+def test_short_guest_speaker_in_long_call_is_preserved() -> None:
+    """Гость, говоривший 20 с (10 окон) на длинном созвоне (300 окон, 3.2% < 5%), не поглощается."""
+    main = [_window(i * 2.0, [1.0, 0.001 * (i % 5), 0.0]) for i in range(300)]
+    guest = [_window(600.0 + i * 2.0, [0.0, 0.0, 1.0]) for i in range(10)]
+    turns = cluster_turns(main + guest, num_speakers=None)
+    assert len({t.speaker for t in turns}) == 2

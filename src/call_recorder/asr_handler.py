@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 import numpy as np
 
@@ -43,16 +43,20 @@ class QuietCounter:
             return self._total[track] > 0 and self._quiet[track] == self._total[track]
 
 
-def make_asr_handler(transcriber: Transcriber, store: SegmentStore, min_rms: float = MIN_SPEECH_RMS,
+def make_asr_handler(transcriber: Transcriber, store: SegmentStore,
+                     min_rms: float | Mapping[Track, float] = MIN_SPEECH_RMS,
                      counter: QuietCounter | None = None) -> Callable[[SpeechChunk], None]:
+    def _gate(track: Track) -> float:
+        return float(min_rms[track]) if isinstance(min_rms, Mapping) else float(min_rms)
+
     def handle(chunk: SpeechChunk) -> None:
+        gate = _gate(chunk.track)
         rms = float(np.sqrt(np.mean(np.square(chunk.samples)))) if chunk.samples.size else 0.0
-        quiet = rms < min_rms
+        quiet = rms < gate
         if counter is not None:
             counter.count(chunk.track, quiet)
         if quiet:
-            log.info("%s %.1f с: слишком тихо (rms %.4f < %.4f) — не распознаю", chunk.track, chunk.start, rms,
-                     min_rms)
+            log.info("%s %.1f с: слишком тихо (rms %.4f < %.4f) — не распознаю", chunk.track, chunk.start, rms, gate)
             return
         words = transcriber.transcribe(chunk.samples)
         if not words:

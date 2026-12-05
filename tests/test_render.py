@@ -37,3 +37,27 @@ def test_output_name_collision_gets_suffix(tmp_path: Path) -> None:
     assert first.name == "созвон_2026-11-20_14-05.txt"
     first.write_text("x", encoding="utf-8")
     assert output_path(tmp_path, START).name == "созвон_2026-11-20_14-05_2.txt"
+
+
+def test_english_render_and_formats(tmp_path: Path) -> None:
+    import json
+
+    lines = [Line(5.0, "Me", "Hello"), Line(12.0, "Speaker 1", "Hi there")]
+    txt = render(lines, START, 60, [], pauses=[(7.0, 10.0)], ui_lang="en")
+    assert txt.splitlines()[0] == "Call 2026-11-20 14:05, duration 00:01:00"
+    assert "— pause 00:00:07–00:00:10 —" in txt
+    assert output_path(tmp_path, START, ui_lang="en", fmt="md").name == "call_2026-11-20_14-05.md"
+
+    md = render(lines, START, 60, [], ui_lang="en", fmt="md")
+    assert md.startswith("# Call 2026-11-20 14:05")
+    assert "**Me:** Hello" in md
+
+    raw_json = render(lines, START, 60, ["Note"], pauses=[(7.0, 10.0)], ui_lang="en", fmt="json")
+    data = json.loads(raw_json)
+    assert data["duration_s"] == 60
+    assert len(data["lines"]) == 2
+    assert data["lines"][0]["speaker"] == "Me"
+
+    srt = render(lines, START, 60, [], ui_lang="en", fmt="srt")
+    assert "00:00:05,000 --> 00:00:12,000" in srt
+    assert "Me: Hello" in srt

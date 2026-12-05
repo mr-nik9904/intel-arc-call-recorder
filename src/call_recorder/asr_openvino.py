@@ -23,13 +23,17 @@ class OpenVinoWhisper:
         started = time.perf_counter()
         # word_timestamps нужно уже при создании: пайплайн перестраивает слои внимания
         self._pipe = openvino_genai.ASRPipeline(str(model_dir), device, word_timestamps=True)
-        self._language = f"<|{language}|>"
-        log.info("модель %s загружена на %s за %.1f с", model_dir.name, device, time.perf_counter() - started)
+        self._language: str | None = None if language == "auto" else f"<|{language}|>"
+        log.info("модель %s загружена на %s (язык=%s) за %.1f с", model_dir.name, device, language,
+                 time.perf_counter() - started)
 
     def transcribe(self, samples: Samples) -> list[Word]:
         if samples.size == 0:
             return []
-        result = self._pipe.generate(samples, language=self._language, task="transcribe", word_timestamps=True)
+        if self._language is None:
+            result = self._pipe.generate(samples, task="transcribe", word_timestamps=True)
+        else:
+            result = self._pipe.generate(samples, language=self._language, task="transcribe", word_timestamps=True)
         if not result.words:
             return []
         return [Word(float(w.start_ts), float(w.end_ts), str(w.text)) for w in result.words[0]]

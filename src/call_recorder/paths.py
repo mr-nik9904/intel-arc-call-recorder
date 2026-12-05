@@ -40,10 +40,11 @@ def downloads_dir() -> Path:
     return _known_folder(_FOLDERID_DOWNLOADS)
 
 
-def recordings_dir() -> Path:
-    r"""Локальная папка %USERPROFILE%\Documents\Созвоны — не системные «Документы»:
-    они перенесены в OneDrive, а записи звонков не должны уходить в облако."""
-    return Path.home() / "Documents" / "Созвоны"
+def recordings_dir(ui_lang: str = "ru") -> Path:
+    r"""Локальная папка %USERPROFILE%\Documents\Созвоны (или Calls для en) — не системные «Документы»:
+    они часто перенесены в OneDrive, а записи звонков не должны уходить в облако."""
+    folder = "Calls" if ui_lang == "en" else "Созвоны"
+    return Path.home() / "Documents" / folder
 
 
 def app_data_dir() -> Path:

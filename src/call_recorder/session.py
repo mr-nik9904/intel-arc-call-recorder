@@ -4,8 +4,9 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shutil
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Literal, cast, get_args
 
@@ -99,6 +100,31 @@ def find_unfinished(recordings_dir: Path) -> list[Session]:
         if meta.state in _UNFINISHED:
             found.append((meta.started_at, session))
     return [s for _, s in sorted(found, key=lambda item: item[0])]
+
+
+def prune_old_sessions(recordings_dir: Path, keep_days: int, now: datetime | None = None) -> int:
+    """Удалить завершённые (done) папки созвонов старше keep_days дней; незавершённые/failed не трогаем."""
+    if keep_days <= 0 or not recordings_dir.is_dir():
+        return 0
+    cutoff = (now or datetime.now()) - timedelta(days=keep_days)
+    removed = 0
+    for root in sorted(p for p in recordings_dir.iterdir() if p.is_dir()):
+        session = Session(root)
+        if not session.meta_path.is_file():
+            continue
+        try:
+            meta = read_meta(session)
+        except (ValueError, KeyError, OSError):
+            continue
+        if meta.state == "done" and meta.started_at < cutoff:
+            try:
+                shutil.rmtree(root)
+                removed += 1
+            except OSError as exc:
+                log.warning("не удалось удалить старую запись %s: %s", root, exc)
+    if removed:
+        log.info("удалено старых завершённых записей (>%d дн.): %d", keep_days, removed)
+    return removed
 
 
 def _write_meta(session: Session, meta: SessionMeta) -> None:

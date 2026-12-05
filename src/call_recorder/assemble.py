@@ -4,8 +4,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from call_recorder.echo import drop_echo
+from call_recorder.i18n import strings
 from call_recorder.merge import build_utterances, continues, renumber_by_first_appearance, smooth
 from call_recorder.models import AsrSegment, SpeakerTurn
+from call_recorder.text_cleanup import clean_text
 
 ME = "Я"
 
@@ -25,19 +27,29 @@ class _Span:
     text: str
 
 
-def assemble(segments: list[AsrSegment], turns: list[SpeakerTurn], echo_threshold: float = 0.6) -> list[Line]:
+def assemble(segments: list[AsrSegment], turns: list[SpeakerTurn], echo_threshold: float = 0.6,
+             ui_lang: str = "ru") -> list[Line]:
+    tr = strings(ui_lang)
     clean = drop_echo(segments, echo_threshold)
-    spans = [_Span(s.start, s.end, ME, s.text) for s in clean if s.track == "mic"]
-    spans += _remote_spans([s for s in clean if s.track == "sys"], turns)
+    spans = [
+        _Span(s.start, s.end, tr.me, txt)
+        for s in clean
+        if s.track == "mic" and (txt := clean_text(s.text))
+    ]
+    spans += _remote_spans([s for s in clean if s.track == "sys"], turns, tr.speaker_fmt)
     spans.sort(key=lambda span: span.start)
     return _merge(spans)
 
 
-def _remote_spans(segments: list[AsrSegment], turns: list[SpeakerTurn]) -> list[_Span]:
+def _remote_spans(segments: list[AsrSegment], turns: list[SpeakerTurn], speaker_fmt: str) -> list[_Span]:
     words = [w for seg in sorted(segments, key=lambda s: s.start) for w in seg.words]
     utterances = smooth(build_utterances(words, turns))
     numbers = renumber_by_first_appearance(utterances)
-    return [_Span(u.start, u.end, f"Собеседник {numbers[u.speaker]}", u.text) for u in utterances if u.text]
+    return [
+        _Span(u.start, u.end, speaker_fmt.format(n=numbers[u.speaker]), txt)
+        for u in utterances
+        if (txt := clean_text(u.text))
+    ]
 
 
 def _merge(spans: list[_Span]) -> list[Line]:

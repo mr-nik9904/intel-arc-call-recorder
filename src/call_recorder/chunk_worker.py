@@ -6,6 +6,7 @@ import queue
 import threading
 from collections.abc import Callable
 
+from call_recorder.cpu_budget import lower_current_thread_priority
 from call_recorder.models import SpeechChunk
 
 log = logging.getLogger("worker")
@@ -47,6 +48,7 @@ class ChunkWorker:
         return True
 
     def _run(self) -> None:
+        lower_current_thread_priority()
         while True:
             chunk = self._queue.get()
             if chunk is None:

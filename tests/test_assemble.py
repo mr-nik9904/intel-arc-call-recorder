@@ -69,3 +69,9 @@ def test_echo_removed_before_assembly() -> None:
 
 def test_nothing_recognized_gives_no_lines() -> None:
     assert assemble([], []) == []
+
+
+def test_english_speaker_labels() -> None:
+    segments = [_seg("sys", 0, 3, "Hello there"), _seg("mic", 4, 6, "Hi")]
+    lines = assemble(segments, [SpeakerTurn(0, 3, 0)], ui_lang="en")
+    assert [(ln.speaker, ln.text) for ln in lines] == [("Speaker 1", "Hello there"), ("Me", "Hi")]

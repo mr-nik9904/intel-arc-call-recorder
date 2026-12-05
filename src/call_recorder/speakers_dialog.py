@@ -10,6 +10,8 @@ from collections.abc import Callable
 from functools import partial
 from types import TracebackType
 
+from call_recorder.i18n import strings
+
 log = logging.getLogger("dialog")
 # Тёмная палитра окна (slate/emerald)
 _BG, _CARD, _TEXT, _MUTED, _ACCENT = "#0f172a", "#1e293b", "#f1f5f9", "#94a3b8", "#10b981"
@@ -18,7 +20,8 @@ _Request = tuple[int, queue.Queue[int | None]] | None
 
 
 class SpeakersDialog:
-    def __init__(self) -> None:
+    def __init__(self, ui_lang: str = "ru") -> None:
+        self._tr = strings(ui_lang)
         self._requests: queue.Queue[_Request] = queue.Queue()
         self._closing = threading.Event()
         self._started = False
@@ -96,10 +99,10 @@ class SpeakersDialog:
             answer.put(None)
             return
         win = tk.Toplevel(root, bg=_BG, padx=24, pady=20)
-        win.title("Созвон завершён")
+        win.title(self._tr.dialog_title)
         win.attributes("-topmost", True)
         win.resizable(False, False)
-        tk.Label(win, text="Сколько было собеседников (без вас)?", bg=_BG, fg=_TEXT, font=_FONT).pack(pady=(0, 16))
+        tk.Label(win, text=self._tr.dialog_prompt, bg=_BG, fg=_TEXT, font=_FONT).pack(pady=(0, 16))
         row = tk.Frame(win, bg=_BG)
         row.pack()
         left = tk.Label(win, bg=_BG, fg=_MUTED, font=("Segoe UI", 9))
@@ -120,8 +123,8 @@ class SpeakersDialog:
         for n in range(1, 7):
             tk.Button(row, text=str(n), width=3, bg=_CARD, fg=_TEXT, activebackground=_ACCENT, relief="flat",
                       font=_FONT, command=partial(reply, n)).pack(side="left", padx=4)
-        tk.Button(win, text="Не знаю", bg=_CARD, fg=_TEXT, activebackground=_ACCENT, relief="flat", font=_FONT,
-                  command=lambda: reply(None)).pack(pady=(16, 8), fill="x")
+        tk.Button(win, text=self._tr.dialog_unknown, bg=_CARD, fg=_TEXT, activebackground=_ACCENT, relief="flat",
+                  font=_FONT, command=lambda: reply(None)).pack(pady=(16, 8), fill="x")
         left.pack()
         win.protocol("WM_DELETE_WINDOW", lambda: reply(None))
         self._countdown(win, left, timeout_s, done, reply)
@@ -133,5 +136,5 @@ class SpeakersDialog:
         if self._closing.is_set() or seconds <= 0:
             reply(None)
             return
-        label.configure(text=f"Без ответа через {seconds} с определю сам")
+        label.configure(text=self._tr.dialog_countdown_fmt.format(seconds=seconds))
         win.after(200 if self._closing.is_set() else 1000, self._countdown, win, label, seconds - 1, done, reply)
