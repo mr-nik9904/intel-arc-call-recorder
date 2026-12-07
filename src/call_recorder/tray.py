@@ -94,22 +94,24 @@ class TrayIcon:
             self._state = state
             if state != "recording":
                 self._paused = False
-            self._redraw()
+            snapshot = (self._paused, self._state)
+        self._redraw(*snapshot)
 
     def set_paused(self, paused: bool) -> None:
         """Пауза: значок мигает красным и серым, в меню — «Продолжить запись»."""
         with self._lock:
             self._paused = paused and self._state == "recording"
-            self._redraw()
+            snapshot = (self._paused, self._state)
+        self._redraw(*snapshot)
 
-    def _redraw(self) -> None:
-        if self._paused:
+    def _redraw(self, paused: bool, state: ControllerState) -> None:
+        if paused:
             self._blinker.start()
             self._icon.title = self._tr.tray_paused
         else:
             self._blinker.stop()
-            self._icon.icon = _icon(self._state)
-            self._icon.title = self._titles[self._state]
+            self._icon.icon = _icon(state)
+            self._icon.title = self._titles[state]
         self._icon.update_menu()
 
     def _show(self, image: Image.Image) -> None:

@@ -1,6 +1,7 @@
 """Юнит-тесты TrayIcon, PyAudioSource (мок PortAudio) и cpu_budget (работают без железа в CI)."""
 from __future__ import annotations
 
+import threading
 from typing import Any
 
 import pytest
@@ -50,6 +51,42 @@ def test_tray_states_pause_and_english_labels(monkeypatch: pytest.MonkeyPatch) -
     icon._quit()
     assert quit_called == [True]
     assert icon._icon.stopped  # type: ignore[attr-defined]
+
+
+class _SynchronousMenuIcon(_FakeIcon):
+    """Как pystray на Windows: update_menu синхронно вычисляет лямбды меню."""
+
+    def update_menu(self) -> None:
+        self.updated += 1
+        if self.menu:
+            for item in self.menu:
+                _ = item.text
+                _ = item.enabled
+
+
+def test_state_change_does_not_deadlock_on_synchronous_menu(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Смена состояния не должна удерживать lock трея, пока pystray собирает меню:
+    лямбды пунктов берут тот же lock и на реальном pystray это даёт дедлок
+    «идёт запись» без старта записи."""
+    monkeypatch.setattr(tray_mod.pystray, "Icon", _SynchronousMenuIcon)
+    icon = tray_mod.TrayIcon(
+        "ctrl+alt+r", lambda: None, lambda: None, lambda: None, lambda: None,
+        lambda: None, ui_lang="ru",
+    )
+    done = threading.Event()
+
+    def change_state() -> None:
+        icon.set_state("recording")
+        icon.set_paused(True)
+        icon.set_paused(False)
+        icon.set_state("idle")
+        done.set()
+
+    worker = threading.Thread(target=change_state, name="test-tray-state", daemon=True)
+    worker.start()
+    worker.join(3.0)
+    assert not worker.is_alive(), "смена состояния зависла: lock удерживается во время update_menu"
+    assert done.is_set()
 
 
 class _FakeStream:
