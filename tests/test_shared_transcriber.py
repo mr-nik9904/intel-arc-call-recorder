@@ -78,3 +78,16 @@ def test_successful_load_reports_no_error() -> None:
     shared = SharedTranscriber()
     assert load_engine(shared, Slow) is None
     assert shared.error is None
+
+
+def test_retry_after_failed_load_clears_error() -> None:
+    """После неудачной загрузки (GPU) успешный повтор (CPU) не должен оставлять старую ошибку."""
+    from call_recorder.transcriber import load_engine
+
+    def broken() -> Slow:
+        raise RuntimeError("GPU driver missing")
+
+    shared = SharedTranscriber()
+    assert load_engine(shared, broken) == "GPU driver missing"
+    assert load_engine(shared, Slow) is None
+    assert shared.error is None

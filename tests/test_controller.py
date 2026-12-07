@@ -111,6 +111,36 @@ def test_failed_start_returns_to_idle_and_reports() -> None:
     assert errors and "нет микрофона" in errors[0]
 
 
+def test_unexpected_start_error_returns_to_idle_and_reports() -> None:
+    """Любая ошибка старта, не только OSError/RuntimeError, не должна оставлять «идёт запись»."""
+    states: list[ControllerState] = []
+    errors: list[str] = []
+
+    def broken() -> int:
+        raise TypeError("meta.json")
+
+    ctl: Controller[int] = Controller(broken, lambda call: None, states.append, errors.append, clock=Clock())
+    ctl.toggle()
+    assert ctl.state == "idle"
+    assert states == ["recording", "idle"]
+    assert errors and "meta.json" in errors[0]
+
+
+def test_wait_started_waits_for_start_to_finish() -> None:
+    calls, clock = Calls(), Clock()
+    ctl = _controller(calls, clock)
+    calls.start_gate.clear()
+    starter = threading.Thread(target=ctl.toggle)
+    starter.start()
+    while ctl.state != "recording":
+        pass
+    assert ctl.wait_started(0.1) is False
+    calls.start_gate.set()
+    starter.join(2)
+    assert ctl.wait_started(1.0) is True
+    assert ctl.current() == 1
+
+
 def test_on_state_does_not_hold_controller_lock() -> None:
     """Колбэк UI не должен вызываться под _lock контроллера (иначе риск deadlock с треем)."""
     clock = Clock()

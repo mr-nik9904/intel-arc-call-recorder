@@ -108,6 +108,7 @@ def test_default_sys_rms_is_lower_than_mic(tmp_path: Path) -> None:
     'ui_language = "de"\n',
     'output_format = "docx"\n',
     'language = "123"\n',
+    'language = "eng"\n',
     'pause_reminder_min = -1\n',
     'idle_silence_min = -5\n',
     'keep_recordings_days = -1\n',

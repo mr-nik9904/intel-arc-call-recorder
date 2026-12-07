@@ -54,8 +54,31 @@ def test_cli_recover_no_unfinished(
 ) -> None:
     cfg = default_config()
     cfg = cfg.__class__(**{**cfg.__dict__, "recordings_dir": tmp_path / "recs", "output_dir": tmp_path / "out"})
+    monkeypatch.setattr(cli, "acquire_single_instance", lambda: True)
     monkeypatch.setattr(cli, "app_data_dir", lambda: tmp_path)
     monkeypatch.setattr(cli, "load_config", lambda _: cfg)
     code = cli.main(["--recover"])
     assert code == 0
     assert "0" in capsys.readouterr().out or "No unfinished" in capsys.readouterr().out
+
+
+def test_cli_recover_refuses_while_tray_is_running(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """--recover не должен трогать сессию, которую прямо сейчас пишет запущенный трей."""
+    monkeypatch.setattr(cli, "acquire_single_instance", lambda: False)
+    monkeypatch.setattr(cli, "load_config", lambda _: pytest.fail("config не должен читаться"))
+    code = cli.main(["--recover"])
+    assert code == 1
+    assert "already running" in capsys.readouterr().out.lower()
+
+
+def test_cli_recover_reports_bad_config(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(cli, "acquire_single_instance", lambda: True)
+    monkeypatch.setattr(cli, "app_data_dir", lambda: tmp_path)
+    monkeypatch.setattr(cli, "load_config", lambda _: (_ for _ in ()).throw(cli.ConfigError("битый config")))
+    code = cli.main(["--recover"])
+    assert code == 1
+    assert "битый config" in capsys.readouterr().out

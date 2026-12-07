@@ -60,10 +60,15 @@ class Controller[T]:
         with self._lock:
             return self._lock.wait_for(lambda: self._compute() == "idle", timeout_s)
 
+    def wait_started(self, timeout_s: float) -> bool:
+        """Дождаться завершения запуска записи (успешного или с ошибкой); False — не успели."""
+        with self._lock:
+            return self._lock.wait_for(lambda: not self._starting, timeout_s)
+
     def _run_start(self) -> None:
         try:
             call = self._start()
-        except (OSError, RuntimeError, LookupError, ValueError) as exc:
+        except Exception as exc:
             log.exception("не удалось начать запись")
             with self._lock:
                 self._starting = False

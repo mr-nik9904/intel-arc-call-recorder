@@ -31,6 +31,7 @@ class SharedTranscriber:
         return self._error
 
     def set_engine(self, engine: Transcriber) -> None:
+        self._error = None
         self._engine = engine
         self._ready.set()
 

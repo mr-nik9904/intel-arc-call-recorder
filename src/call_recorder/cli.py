@@ -113,7 +113,18 @@ def _run_doctor() -> int:
 
 
 def _run_recover() -> int:
-    cfg = load_config(app_data_dir() / "config.toml")
+    try:
+        if not acquire_single_instance():
+            print("Call Recorder is already running in the tray; stop it before --recover.")
+            return 1
+    except OSError as exc:
+        print(f"ERROR: {exc}")
+        return 1
+    try:
+        cfg = load_config(app_data_dir() / "config.toml")
+    except ConfigError as exc:
+        print(f"ERROR: config: {exc}")
+        return 1
     unfinished = find_unfinished(cfg.recordings_dir)
     if not unfinished:
         print("No unfinished sessions (0).")

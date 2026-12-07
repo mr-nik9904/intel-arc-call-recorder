@@ -186,6 +186,11 @@ class App:
     def _quit(self) -> None:
         self._stop_watch.set()
         call = self._controller.current()
+        started = True
+        if call is None:
+            started = self._controller.wait_started(10.0)
+            if started:
+                call = self._controller.current()
         if call is not None:
             try:
                 call.stop()
@@ -194,6 +199,6 @@ class App:
                 log.exception("ошибка остановки записи при выходе")
         self._hotkey.stop()
         self._dialog.stop()
-        if call is None:
+        if call is None and started:
             self._controller.wait_idle(10.0)
         self._host.close()

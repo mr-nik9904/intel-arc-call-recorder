@@ -16,7 +16,7 @@ __all__ = ["Config", "ConfigError", "OutputFormat", "default_config", "load_conf
 OutputFormat = Literal["txt", "md", "json", "srt"]
 _VALID_UI_LANGS = ("ru", "en")
 _VALID_FORMATS = ("txt", "md", "json", "srt")
-_LANG_CODE = re.compile(r"^[a-z]{2,3}$")
+_LANG_CODE = re.compile(r"^[a-z]{2}$")
 DEFAULT_SYS_RMS = 0.002
 
 

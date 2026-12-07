@@ -1,6 +1,7 @@
 """Юнит-тесты App: fallback GPU→CPU, один экземпляр embedder и корректный _quit."""
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -140,3 +141,38 @@ def test_quit_parks_active_call_and_closes_resources(monkeypatch: pytest.MonkeyP
     assert application._host.closed  # type: ignore[attr-defined]
     assert application._hotkey.stopped  # type: ignore[attr-defined]
     assert application._dialog.stopped  # type: ignore[attr-defined]
+
+
+def test_quit_while_start_is_in_progress_stops_the_started_call(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    _patch_app(monkeypatch, tmp_path)
+    gate = threading.Event()
+    events: list[str] = []
+
+    class _FakeCall:
+        def stop(self) -> float:
+            events.append("stop")
+            return 0.0
+
+        def park(self) -> None:
+            events.append("park")
+
+    def gated_start(self: app_mod.App) -> _FakeCall:
+        gate.wait(5)
+        return _FakeCall()
+
+    monkeypatch.setattr(app_mod.App, "_start_call", gated_start)
+    application = app_mod.App(_cfg(tmp_path), None)
+    monkeypatch.setattr(application._controller, "wait_idle", lambda timeout: False)
+
+    application._toggle()
+    while application._controller.state != "recording":
+        pass
+    quitter = threading.Thread(target=application._quit)
+    quitter.start()
+    gate.set()
+    quitter.join(3)
+    assert not quitter.is_alive()
+    assert events == ["stop", "park"]
+    assert application._host.closed  # type: ignore[attr-defined]
