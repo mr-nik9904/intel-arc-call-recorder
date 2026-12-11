@@ -174,9 +174,6 @@ class CallSession:
         run.store.close()
         run.voices.close()
         notes = self._quiet_notes(run.quiet)
-        if self.remote_missing:
-            log.warning("в созвоне %s нет голоса собеседников", run.session.root.name)
-            notes += (strings(self._cfg.ui_language).note_missing,)
         return finalize(run.session, self._cfg.output_dir, num_speakers, asr_failed, self._cfg.echo_similarity,
                         notes, ui_lang=self._cfg.ui_language, output_format=self._cfg.output_format)
 

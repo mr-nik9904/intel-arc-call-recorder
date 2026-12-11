@@ -132,3 +132,15 @@ def iter_wav_chunks(path: Path, start_sample: int = 0,
                 break
             pos += raw.size
             yield (raw.astype(np.float32) / 32768.0), rate
+
+
+def wav_rms(path: Path) -> float:
+    """RMS всей дорожки потоково: отличает пустую запись от тихой речи без загрузки в память."""
+    total = 0
+    sumsq = 0.0
+    for samples, _ in iter_wav_chunks(path):
+        sumsq += float(np.dot(samples, samples))
+        total += samples.size
+    if total == 0:
+        return 0.0
+    return float((sumsq / total) ** 0.5)

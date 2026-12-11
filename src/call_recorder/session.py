@@ -50,6 +50,7 @@ class SessionMeta:
     state: SessionState
     started_at: datetime
     error: str | None
+    warning: str | None = None
 
 
 def create_session(recordings_dir: Path, started_at: datetime) -> Session:
@@ -68,9 +69,10 @@ def create_session(recordings_dir: Path, started_at: datetime) -> Session:
     raise RuntimeError(f"Не удалось создать папку записи в {recordings_dir}")
 
 
-def write_state(session: Session, state: SessionState, error: str | None = None) -> None:
+def write_state(session: Session, state: SessionState, error: str | None = None,
+                warning: str | None = None) -> None:
     meta = read_meta(session)
-    _write_meta(session, SessionMeta(state, meta.started_at, error))
+    _write_meta(session, SessionMeta(state, meta.started_at, error, warning))
 
 
 def read_meta(session: Session) -> SessionMeta:
@@ -79,8 +81,10 @@ def read_meta(session: Session) -> SessionMeta:
     if state not in get_args(SessionState):
         raise ValueError(f"Неизвестное состояние {state!r} в {session.meta_path}")
     error = data.get("error")
+    warning = data.get("warning")
     return SessionMeta(cast(SessionState, state), datetime.fromisoformat(data["started_at"]),
-                       str(error) if error is not None else None)
+                       str(error) if error is not None else None,
+                       str(warning) if warning is not None else None)
 
 
 def find_unfinished(recordings_dir: Path) -> list[Session]:
@@ -128,7 +132,8 @@ def prune_old_sessions(recordings_dir: Path, keep_days: int, now: datetime | Non
 
 
 def _write_meta(session: Session, meta: SessionMeta) -> None:
-    payload = {"state": meta.state, "started_at": meta.started_at.isoformat(), "error": meta.error}
+    payload = {"state": meta.state, "started_at": meta.started_at.isoformat(), "error": meta.error,
+               "warning": meta.warning}
     tmp = session.meta_path.with_suffix(".tmp")
     tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     os.replace(tmp, session.meta_path)

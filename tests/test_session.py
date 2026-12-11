@@ -24,9 +24,9 @@ def test_state_roundtrip_and_unfinished_listing(tmp_path: Path) -> None:
     write_state(done, "done")
     crashed = create_session(tmp_path, datetime(2026, 11, 20, 15, 0, 0))
     assert find_unfinished(tmp_path) == [crashed]
-    write_state(crashed, "failed", error="нет модели")
+    write_state(crashed, "failed", error="нет модели", warning="нет собеседников")
     meta = read_meta(crashed)
-    assert (meta.state, meta.error) == ("failed", "нет модели")
+    assert (meta.state, meta.error, meta.warning) == ("failed", "нет модели", "нет собеседников")
 
 
 def test_finalizing_session_counts_as_unfinished(tmp_path: Path) -> None:

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
-from call_recorder.wav_writer import StreamingWavWriter, read_wav, repair_wav
+from call_recorder.wav_writer import StreamingWavWriter, read_wav, repair_wav, wav_rms
 
 RATE = 16000
 
@@ -91,3 +91,14 @@ def test_iter_wav_chunks_streams_with_offset(tmp_path: Path) -> None:
     assert len(parts) == 4
     rebuilt = np.concatenate(parts)
     assert np.allclose(rebuilt, audio[RATE:], atol=1 / 32767)
+
+
+def test_wav_rms_distinguishes_speech_from_digital_silence(tmp_path: Path) -> None:
+    writer = StreamingWavWriter(tmp_path / "speech.wav")
+    _write_in_chunks(writer, _sine(2))
+    writer.close()
+    assert 0.3 < wav_rms(tmp_path / "speech.wav") < 0.4
+    silent = StreamingWavWriter(tmp_path / "silent.wav")
+    silent.write_silence(RATE * 2)
+    silent.close()
+    assert wav_rms(tmp_path / "silent.wav") == 0.0

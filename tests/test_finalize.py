@@ -53,6 +53,16 @@ def test_finalize_without_remote_speech(tmp_path: Path) -> None:
     text = finalize(session, tmp_path, num_speakers=None, failed_chunks=0, echo_threshold=0.6).read_text("utf-8")
     assert "Я: Тест микрофона" in text
     assert "Собеседник" not in text
+    assert read_meta(session).warning is None
+
+
+def test_long_silent_remote_adds_warning_note_and_meta(tmp_path: Path) -> None:
+    session = make_session(tmp_path / "rec", silence(31), silence(31))
+    text = finalize(session, tmp_path, num_speakers=None, failed_chunks=0, echo_threshold=0.6).read_text("utf-8")
+    assert "ВНИМАНИЕ: дорожка собеседников пуста" in text
+    meta = read_meta(session)
+    assert meta.state == "done"
+    assert meta.warning is not None and "ВНИМАНИЕ" in meta.warning
 
 
 def test_empty_call_still_gives_file(tmp_path: Path) -> None:
