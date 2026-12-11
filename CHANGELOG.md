@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1] - 2026-12-11
+
+### Fixed
+
+- Opening `config.toml` from the tray no longer fails when `.toml` has no Windows
+  association; fall back to Notepad, and to Explorer for folders.
+
 ## [0.2.0] - 2026-12-11
 
 ### Added

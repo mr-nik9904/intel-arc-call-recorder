@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import logging
-import os
 import threading
 from pathlib import Path
 
@@ -23,6 +22,7 @@ from call_recorder.pyaudio_source import PortAudioHost, PyAudioSource
 from call_recorder.recovery import recover_sessions
 from call_recorder.runtime import show_message
 from call_recorder.session import find_unfinished, prune_old_sessions
+from call_recorder.shell_open import open_path
 from call_recorder.speakers import SpeakerEmbedder
 from call_recorder.speakers_dialog import SpeakersDialog
 from call_recorder.transcriber import SharedTranscriber, load_engine
@@ -236,23 +236,23 @@ class App:
 
     def _open_last(self) -> None:
         if self._last is not None and self._last.is_file():
-            os.startfile(self._last)
+            open_path(self._last)
 
     def _open_folder(self) -> None:
         self._cfg.recordings_dir.mkdir(parents=True, exist_ok=True)
-        os.startfile(self._cfg.recordings_dir)
+        open_path(self._cfg.recordings_dir)
 
     def _open_config(self) -> None:
         cfg_path = app_data_dir() / "config.toml"
         if not cfg_path.is_file():
             cfg_path.parent.mkdir(parents=True, exist_ok=True)
             cfg_path.write_text("# Call Recorder settings\n", encoding="utf-8")
-        os.startfile(cfg_path)
+        open_path(cfg_path)
 
     def _open_logs(self) -> None:
         log_dir = app_data_dir() / "logs"
         log_dir.mkdir(parents=True, exist_ok=True)
-        os.startfile(log_dir)
+        open_path(log_dir)
 
     def _quit(self) -> None:
         self._stop_watch.set()
