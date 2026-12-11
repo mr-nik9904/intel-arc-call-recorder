@@ -34,6 +34,9 @@ jobs:
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/*
+          files: |
+            dist/*.whl
+            dist/*.tar.gz
+            dist/*.zip
           generate_release_notes: true
           name: Call Recorder ${{ github.ref_name }}
