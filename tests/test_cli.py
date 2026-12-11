@@ -22,6 +22,7 @@ def test_cli_doctor_reports_missing_models_with_nonzero_exit(
     monkeypatch.setattr(cli, "models_dir", lambda: tmp_path / "models")
     monkeypatch.setattr(cli, "_probe_openvino", lambda: (["CPU"], None))
     monkeypatch.setattr(cli, "_probe_audio", lambda cfg: ("Mic OK", "Loopback OK", None))
+    monkeypatch.setattr(cli, "routing_report", lambda: ("[OK] selected loopback: Mock",))
     code = cli.main(["--doctor"])
     out = capsys.readouterr().out
     assert code == 1
@@ -42,6 +43,7 @@ def test_cli_doctor_returns_zero_when_all_ready(
     monkeypatch.setattr(cli, "models_dir", lambda: models)
     monkeypatch.setattr(cli, "_probe_openvino", lambda: (["CPU", "GPU"], None))
     monkeypatch.setattr(cli, "_probe_audio", lambda cfg: ("Mic OK", "Loopback OK", None))
+    monkeypatch.setattr(cli, "routing_report", lambda: ("[OK] selected loopback: Mock",))
     code = cli.main(["--doctor"])
     out = capsys.readouterr().out
     assert code == 0

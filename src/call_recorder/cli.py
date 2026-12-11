@@ -13,6 +13,7 @@ from call_recorder.app import ASR_MODEL, App
 from call_recorder.asr_openvino import OpenVinoWhisper
 from call_recorder.config import Config, ConfigError, default_config, load_config
 from call_recorder.cpu_budget import apply_process_limits
+from call_recorder.doctor_audio import routing_report
 from call_recorder.i18n import strings
 from call_recorder.models import Track
 from call_recorder.paths import app_data_dir, models_dir
@@ -101,6 +102,8 @@ def _run_doctor() -> int:
         print(f"[ERR] audio WASAPI: {audio_err}")
     else:
         print(f"[OK] mic: {mic_desc} | loopback: {lb_desc}")
+    for line in routing_report():
+        print(line)
 
     rec_dir = cfg.recordings_dir
     probe_dir = rec_dir if rec_dir.exists() else rec_dir.parent
