@@ -9,6 +9,7 @@ import pystray
 from PIL import Image
 
 from call_recorder.controller import ControllerState
+from call_recorder.hotkeys import pretty_hotkey
 from call_recorder.i18n import strings
 from call_recorder.tray_icons import icon, warning_icon
 
@@ -178,11 +179,12 @@ class TrayIcon:
     def _toggle_text(self, hotkey: str) -> str:
         with self._lock:
             state = self._state
+        label = pretty_hotkey(hotkey)
         if state == "recording":
-            return self._tr.menu_stop_fmt.format(hotkey=hotkey)
+            return self._tr.menu_stop_fmt.format(hotkey=label)
         if state == "finalizing":
             return self._tr.menu_finalizing
-        return self._tr.menu_start_fmt.format(hotkey=hotkey)
+        return self._tr.menu_start_fmt.format(hotkey=label)
 
     def _quit(self) -> None:
         self._blinker.stop()

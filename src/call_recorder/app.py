@@ -27,6 +27,7 @@ from call_recorder.speakers import SpeakerEmbedder
 from call_recorder.speakers_dialog import SpeakersDialog
 from call_recorder.transcriber import SharedTranscriber, load_engine
 from call_recorder.tray import TrayIcon
+from call_recorder.ui_host import UiHost, ui_host
 from call_recorder.ui_theme import enable_high_dpi
 from call_recorder.update_check import check_for_update, update_message
 
@@ -42,6 +43,7 @@ class App:
         self._config_problem = config_problem
         self._models = models_dir()
         self._host = PortAudioHost()
+        self._ui: UiHost = ui_host()
         self._asr = SharedTranscriber()
         self._embedder = SpeakerEmbedder(self._models / "wespeaker_resnet34.onnx")
         self._dialog = SpeakersDialog(cfg.ui_language)
@@ -66,6 +68,7 @@ class App:
 
     def run(self) -> None:
         enable_high_dpi()
+        self._ui.start()
         self._dialog.start()
         threading.Thread(target=self._load_and_recover, name="startup", daemon=True).start()
         threading.Thread(target=self._watch_inactivity, name="inactivity", daemon=True).start()
@@ -188,7 +191,7 @@ class App:
 
     def _ensure_live(self) -> LiveWindow:
         if self._live is None:
-            self._live = LiveWindow(self._cfg.ui_language, self._cfg.hotkey, on_stop=self._toggle,
+            self._live = LiveWindow(self._cfg.ui_language, self._ui, on_stop=self._toggle,
                                     on_pause=self._toggle_pause)
         return self._live
 
@@ -274,4 +277,5 @@ class App:
             self._live.stop()
         if call is None and started:
             self._controller.wait_idle(10.0)
+        self._ui.stop()
         self._host.close()

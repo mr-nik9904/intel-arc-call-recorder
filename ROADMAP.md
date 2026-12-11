@@ -1,6 +1,6 @@
 # Roadmap
 
-## 0.2.0 — UI and text normalization
+## 0.2.x — first UI pass and text normalization (shipped)
 
 - Shared Tk theme: ttk widgets, dark Windows 11 title bar, rounded corners, high-DPI.
 - Restyle the live transcript window and the speakers dialog; no Electron/Qt/WebView.
@@ -8,7 +8,15 @@
   capitalization. Raw segments stay untouched.
 - Normalized text is used by the live window and the final transcript.
 
-## 0.3.0 — Named speakers
+## 0.3.0 — modern live card
+
+- Replace the ttk look with frameless, rounded CustomTkinter cards on top of Tk.
+- Graphite surfaces, light lavender accent, system typography, compact icon actions.
+- Live card: pulsing recording dot, timer, pause state, copy icon, close-to-tray.
+- One shared Tk UI thread for every window instead of a root per dialog.
+- Keep the stack light: no Electron, Qt, WebView or Chromium.
+
+## 0.4.0 — Named speakers
 
 - Voice profiles on top of the existing WeSpeaker embeddings: name a voice once, recognize it
   in later calls.
@@ -34,7 +42,7 @@ A dictation mode for when there is no call and the user simply talks:
 - Keyboard-first: start/stop/copy without opening menus.
 - Keep the same session format and recovery behavior as a normal recording, but skip
   diarization/echo logic that is irrelevant for solo dictation.
-- Do not add a heavy UI stack; reuse the 0.2.0 theme and live window.
+- Do not add a heavy UI stack; reuse the 0.3.0 card and live view.
 
 ## Later ideas
 

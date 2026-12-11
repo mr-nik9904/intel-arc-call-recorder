@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.3.0] - 2026-12-11
+
+### Changed
+
+- Replaced the ttk live window and speakers dialog with frameless, rounded CustomTkinter cards;
+  no Electron, Qt or WebView.
+- New graphite palette with a light lavender accent, `Segoe UI Variable` typography and compact
+  icon controls instead of boxed buttons.
+- The live card now has a recording timer, a pulsing status dot, a copy icon and a close-to-tray action.
+- Pause and stop are disabled while the transcript is finalizing; the timer freezes at the recording length.
+- Hotkey labels are human-readable (`Ctrl+Alt+R`) in the tray menu.
+- All windows now share one Tk thread, so the live card and the speakers dialog cannot call Tcl
+  from each other's threads.
+
+### Fixed
+
+- The live card opens on the monitor under the cursor, including monitors with negative coordinates.
+
 ## [0.2.1] - 2026-12-11
 
 ### Fixed

@@ -66,6 +66,10 @@ class Strings:
     notify_missing_body_fmt: str
     note_missing: str
     tray_warning: str
+    live_recording: str
+    live_paused: str
+    live_finalizing: str
+    live_waiting: str
 
 
 _RU = Strings(
@@ -129,6 +133,10 @@ _RU = Strings(
     notify_missing_body_fmt="Устройство: {device}. Файл: {file}. Проверьте вывод в приложении созвона; запись идёт.",
     note_missing="ВНИМАНИЕ: дорожка собеседников пуста — их голос не записался. Проверьте устройство вывода.",
     tray_warning="Call Recorder — НЕТ ЗВУКА СОБЕСЕДНИКОВ",
+    live_recording="Идёт запись",
+    live_paused="Пауза",
+    live_finalizing="Собираю расшифровку…",
+    live_waiting="Слушаю…",
 )
 
 _EN = Strings(
@@ -192,6 +200,10 @@ _EN = Strings(
     notify_missing_body_fmt="Device: {device}. File: {file}. Check the call app's output device; recording continues.",
     note_missing="WARNING: the remote track is empty — the other side was not recorded. Check the output device.",
     tray_warning="Call Recorder — NO REMOTE AUDIO",
+    live_recording="Recording",
+    live_paused="Paused",
+    live_finalizing="Finalizing transcript…",
+    live_waiting="Listening…",
 )
 
 
