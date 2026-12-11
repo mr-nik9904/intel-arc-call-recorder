@@ -8,6 +8,8 @@ from datetime import datetime
 from pathlib import Path
 
 from call_recorder.asr_handler import QuietCounter, make_asr_handler
+from call_recorder.audio_guard import AudioGuard
+from call_recorder.audio_route import remote_audio_missing
 from call_recorder.audio_source import AudioSource
 from call_recorder.chunk_worker import ChunkWorker
 from call_recorder.config import Config
@@ -52,7 +54,8 @@ class _Started:
 class CallSession:
     def __init__(self, cfg: Config, source_factory: Callable[[Track], AudioSource], transcriber: Transcriber,
                  embedder: WindowSource, vad_model: Path, device_changed: Callable[[], bool] | None = None,
-                 refresh_host: Callable[[], None] | None = None, clock: Callable[[], float] = time.monotonic) -> None:
+                 refresh_host: Callable[[], None] | None = None, clock: Callable[[], float] = time.monotonic,
+                 guard: AudioGuard | None = None) -> None:
         self._cfg = cfg
         self._factory = source_factory
         self._transcriber = transcriber
@@ -61,8 +64,11 @@ class CallSession:
         self._device_changed = device_changed
         self._refresh_host = refresh_host
         self._clock = clock
+        self._guard = guard
         self._run: _Started | None = None
         self._recorder: Recorder | None = None
+        self._sys: TrackPipeline | None = None
+        self._duration = 0.0
 
     @property
     def session(self) -> Session:
@@ -80,7 +86,11 @@ class CallSession:
         try:
             mic_pipe = self._pipeline(run.session, "mic", run.asr.submit, pauses)
             sys_pipe = self._pipeline(run.session, "sys", run.submit_remote, pauses)
-            recorder = Recorder(mic_pipe, sys_pipe, self._clock, device_changed=self._device_changed,
+            self._sys = sys_pipe
+            if self._guard is not None:
+                self._guard.bind(lambda: sys_pipe.last_signal_at, lambda: mic_pipe.last_signal_at)
+            device_changed = self._guard.changed if self._guard is not None else self._device_changed
+            recorder = Recorder(mic_pipe, sys_pipe, self._clock, device_changed=device_changed,
                                 refresh_host=self._refresh_host, pauses=pauses)
             recorder.start()
         except Exception as exc:
@@ -123,7 +133,15 @@ class CallSession:
     def stop(self) -> float:
         if self._recorder is None:
             raise RuntimeError("Созвон не начат")
-        return self._recorder.stop()
+        self._duration = self._recorder.stop()
+        return self._duration
+
+    @property
+    def remote_missing(self) -> bool:
+        """Собеседники не попали на запись: длинный созвон и цифровая тишина на sys."""
+        if self._sys is None:
+            return False
+        return remote_audio_missing(self._sys.signal_rms, self._duration)
 
     def toggle_pause(self) -> bool:
         """Пауза ↔ продолжение; True — запись теперь на паузе (звук не пишется и не распознаётся)."""
@@ -155,9 +173,12 @@ class CallSession:
             log.warning("voice: не успел обработать %d кусков за %.0f с", run.voice.pending, WORKER_TIMEOUT_S)
         run.store.close()
         run.voices.close()
+        notes = self._quiet_notes(run.quiet)
+        if self.remote_missing:
+            log.warning("в созвоне %s нет голоса собеседников", run.session.root.name)
+            notes += (strings(self._cfg.ui_language).note_missing,)
         return finalize(run.session, self._cfg.output_dir, num_speakers, asr_failed, self._cfg.echo_similarity,
-                        self._quiet_notes(run.quiet), ui_lang=self._cfg.ui_language,
-                        output_format=self._cfg.output_format)
+                        notes, ui_lang=self._cfg.ui_language, output_format=self._cfg.output_format)
 
     def _quiet_notes(self, quiet: QuietCounter) -> tuple[str, ...]:
         dropped, total = quiet.quiet("mic"), quiet.total("mic")

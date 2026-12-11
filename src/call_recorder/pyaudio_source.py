@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable, Mapping
-from typing import Literal
+from typing import Literal, cast
 
 import pyaudiowpatch as pyaudio
 
@@ -58,11 +58,15 @@ def _find_device(pa: pyaudio.PyAudio, kind: SourceKind, hint: str) -> DeviceInfo
             found = pa.get_default_wasapi_loopback()
             return found
         wasapi = pa.get_host_api_info_by_type(pyaudio.paWASAPI)
-        for info in pa.get_device_info_generator_by_host_api(host_api_index=wasapi["index"]):
-            if int(info["maxInputChannels"]) > 0 and info.get("isLoopbackDevice") and hint.lower() in str(
-                    info["name"]).lower():
-                found = info
-                return found
+        candidates = [info for info in pa.get_device_info_generator_by_host_api(host_api_index=wasapi["index"])
+                      if int(info["maxInputChannels"]) > 0 and info.get("isLoopbackDevice")]
+        expected = hint if "loopback" in hint.casefold() else f"{hint} [Loopback]"
+        exact = [info for info in candidates if str(info["name"]).casefold() == expected.casefold()]
+        if exact:
+            return cast(DeviceInfo, exact[0])
+        for info in candidates:
+            if hint.casefold() in str(info["name"]).casefold():
+                return cast(DeviceInfo, info)
         raise LookupError(f"Нет устройства loopback WASAPI, в имени которого есть {hint!r}")
     if not hint:
         found = pa.get_default_wasapi_device(d_in=True)

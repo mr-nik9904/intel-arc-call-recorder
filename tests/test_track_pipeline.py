@@ -162,3 +162,17 @@ def test_long_sleep_gap_does_not_freeze_pipeline(tmp_path: Path, vad_model: Path
     pipe.stop()
     assert len(chunks) == 1
     assert 599.5 <= chunks[0].start <= 602.0
+
+
+def test_raw_signal_peak_and_last_signal_time(tmp_path: Path, vad_model: Path) -> None:
+    """Пик и время последнего сигнала нужны защите от молчащей дорожки собеседников."""
+    clock, source, chunks = Clock(), ScriptedSource(), []
+    pipe = _pipeline(tmp_path, vad_model, [source], clock, chunks)
+    pipe.start(clock.now)
+    _play(pipe, source, clock, np.concatenate([silence(1), load_fixture("ru_irina_a.wav")[:16000]]))
+    assert pipe.signal_peak > 0.01
+    assert pipe.signal_rms > 0.005
+    signal_at = pipe.last_signal_at
+    assert signal_at > clock.now - 10.0
+    _play(pipe, source, clock, silence(2))
+    assert pipe.last_signal_at == signal_at

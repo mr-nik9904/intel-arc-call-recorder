@@ -7,11 +7,12 @@ import threading
 from pathlib import Path
 
 from call_recorder.asr_openvino import OpenVinoWhisper
+from call_recorder.audio_guard import AudioGuard
+from call_recorder.audio_route import RenderDevice
 from call_recorder.audio_source import AudioSource
 from call_recorder.call_session import CallSession
 from call_recorder.config import Config
 from call_recorder.controller import Controller
-from call_recorder.device_watch import DefaultDeviceWatch
 from call_recorder.hotkey import HotkeyListener
 from call_recorder.i18n import strings
 from call_recorder.idle_watch import InactivityMonitor
@@ -19,6 +20,7 @@ from call_recorder.models import Track
 from call_recorder.paths import app_data_dir, models_dir
 from call_recorder.pyaudio_source import PortAudioHost, PyAudioSource
 from call_recorder.recovery import recover_sessions
+from call_recorder.runtime import show_message
 from call_recorder.session import find_unfinished, prune_old_sessions
 from call_recorder.speakers import SpeakerEmbedder
 from call_recorder.speakers_dialog import SpeakersDialog
@@ -126,22 +128,47 @@ class App:
                               self._tr.notify_recover_partial_body_fmt.format(n=failed_n,
                                                                               folder=self._cfg.recordings_dir))
 
-    def _source(self, track: Track) -> AudioSource:
-        if track == "mic":
-            return PyAudioSource(self._host, "mic", self._cfg.mic_device_hint)
-        return PyAudioSource(self._host, "loopback", self._cfg.loopback_device_hint)
-
     def _start_call(self) -> CallSession:
-        watch = DefaultDeviceWatch()
-        call = CallSession(self._cfg, self._source, self._asr, self._embedder, self._models / "silero_vad.onnx",
-                           device_changed=watch.changed, refresh_host=self._host.refresh)
+        guard = AudioGuard(
+            self._cfg.loopback_device_hint,
+            on_switch=self._route_switched,
+            on_silent=self._route_silent,
+            on_warning=self._route_warning,
+        )
+        guard.start()
+        try:
+            self._host.refresh()
+        except Exception as exc:
+            log.warning("PortAudio не обновлён перед записью: %s", exc)
+
+        def source(track: Track) -> AudioSource:
+            if track == "mic":
+                return PyAudioSource(self._host, "mic", self._cfg.mic_device_hint)
+            hint = guard.current_hint() or self._cfg.loopback_device_hint
+            return PyAudioSource(self._host, "loopback", hint)
+
+        call = CallSession(self._cfg, source, self._asr, self._embedder, self._models / "silero_vad.onnx",
+                           refresh_host=self._host.refresh, guard=guard)
         call.start()
         self._idle.reset()
         self._tray.notify(self._tr.notify_rec_started_title,
                           self._tr.notify_rec_started_body_fmt.format(hotkey=self._cfg.hotkey))
         return call
 
+    def _route_switched(self, device: RenderDevice) -> None:
+        self._tray.notify(self._tr.notify_route_title,
+                          self._tr.notify_route_body_fmt.format(device=device.name))
+
+    def _route_silent(self, device: RenderDevice | None) -> None:
+        self._tray.notify(self._tr.notify_missing_title,
+                          self._tr.notify_missing_body_fmt.format(
+                              device=device.name if device is not None else "—", file="—"))
+
+    def _route_warning(self, active: bool) -> None:
+        self._tray.set_warning(self._tr.tray_warning if active else None)
+
     def _start_failed(self, reason: str) -> None:
+        self._tray.set_warning(None)
         self._tray.notify(self._tr.notify_rec_failed_title, reason)
 
     def _stop_call(self, call: CallSession) -> None:
@@ -149,19 +176,29 @@ class App:
             call.stop()
             if self._asr.error is not None:
                 call.park()
+                self._tray.set_warning(None)
                 self._tray.notify(self._tr.notify_rec_saved_title, self._tr.notify_rec_saved_body)
                 return
             speakers = self._dialog.ask(self._cfg.speakers_dialog_timeout_s)
-            self._done(call.finish(speakers))
+            path = call.finish(speakers)
+            self._tray.set_warning(None)
+            self._done(path, missing=call.remote_missing)
         except Exception as exc:
             log.exception("созвон не собран")
+            self._tray.set_warning(None)
             self._tray.notify(self._tr.notify_finalize_failed_title,
                               self._tr.notify_finalize_failed_body_fmt.format(exc=exc, folder=call.session.root))
 
-    def _done(self, path: Path) -> None:
+    def _done(self, path: Path, missing: bool = False) -> None:
         self._last = path
         self._tray.set_has_last(True)
-        self._tray.notify(self._tr.notify_done_title, path.name)
+        if not missing:
+            self._tray.notify(self._tr.notify_done_title, path.name)
+            return
+        body = self._tr.notify_missing_body_fmt.format(device="—", file=path.name)
+        self._tray.notify(self._tr.notify_missing_title, body)
+        threading.Thread(target=show_message, args=(body, self._tr.notify_missing_title),
+                         name="missing-audio-dialog", daemon=True).start()
 
     def _open_last(self) -> None:
         if self._last is not None and self._last.is_file():

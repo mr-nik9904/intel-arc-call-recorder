@@ -10,6 +10,8 @@ import logging
 import queue
 from collections.abc import Callable
 
+import numpy as np
+
 from call_recorder.audio_source import AudioFormat, AudioSource
 from call_recorder.models import Samples, SpeechChunk, Track
 from call_recorder.timeline import TrackTimeline
@@ -39,12 +41,32 @@ class TrackPipeline:
         self._broken: str | None = None
         self._last_open = 0.0
         self._last_speech_at = 0.0
+        self._last_signal_at = 0.0
+        self._signal_peak = 0.0
+        self._signal_sumsq: float = 0.0
+        self._signal_samples: int = 0
         self._last_drop_log = 0.0
         self._fail_streak = 0
 
     @property
     def last_speech_at(self) -> float:
         return self._last_speech_at
+
+    @property
+    def last_signal_at(self) -> float:
+        """Время последнего ненулевого звука (не VAD): для контроля loopback."""
+        return self._last_signal_at
+
+    @property
+    def signal_peak(self) -> float:
+        return self._signal_peak
+
+    @property
+    def signal_rms(self) -> float:
+        """Среднеквадратичный уровень за всю дорожку: устойчив к одиночному щелчку."""
+        if self._signal_samples == 0:
+            return 0.0
+        return float((self._signal_sumsq / self._signal_samples) ** 0.5)
 
     @property
     def needs_host_refresh(self) -> bool:
@@ -140,6 +162,7 @@ class TrackPipeline:
     def _consume_silence(self, n_samples: int) -> None:
         if n_samples <= 0:
             return
+        self._signal_samples += n_samples
         self._wav.write_silence(n_samples)
         for chunk in self._segmenter.skip_silence(n_samples):
             self._last_speech_at = self._clock()
@@ -148,6 +171,12 @@ class TrackPipeline:
     def _consume(self, samples: Samples) -> None:
         if samples.size == 0:
             return
+        peak = float(np.max(np.abs(samples)))
+        self._signal_sumsq += float(np.dot(samples, samples))
+        self._signal_samples += int(samples.size)
+        if peak >= 1e-5:
+            self._last_signal_at = self._clock()
+            self._signal_peak = max(self._signal_peak, peak)
         self._wav.write(samples)
         for chunk in self._segmenter.feed(samples):
             self._last_speech_at = self._clock()

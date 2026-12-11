@@ -17,6 +17,14 @@ $VOICE_SHA256 = 'E9848563DA86F263117134DFD7AD63C92355B37DE492B55E325400C9D9C3901
 function Step([string]$Text) { Write-Output "== $Text" }
 function Fail([string]$Text) { Write-Output "ERROR: $Text"; exit 1 }
 
+function Test-GuiPythonw([string]$Path) {
+    if (-not (Test-Path $Path)) { return $false }
+    $bytes = [IO.File]::ReadAllBytes($Path)
+    $pe = [BitConverter]::ToInt32($bytes, 0x3C)
+    $subsystem = [BitConverter]::ToUInt16($bytes, $pe + 0x18 + 0x44)
+    return $subsystem -eq 2
+}
+
 function Stop-RunningRecorder {
     $task = Get-ScheduledTask -TaskName 'Call Recorder' -ErrorAction SilentlyContinue
     if ($task) { Stop-ScheduledTask -TaskName 'Call Recorder' -ErrorAction SilentlyContinue }
@@ -50,7 +58,16 @@ Stop-RunningRecorder
 Step 'Python environment'
 if (-not (Get-Command uv -ErrorAction SilentlyContinue)) { Fail 'uv not found (https://docs.astral.sh/uv/)' }
 New-Item -ItemType Directory -Force $models | Out-Null
-if (-not (Test-Path $python)) { uv venv $venv --python 3.12; if ($LASTEXITCODE) { Fail 'uv venv' } }
+if ((Test-Path $venv) -and -not (Test-GuiPythonw (Join-Path $venv 'Scripts\pythonw.exe'))) {
+    Write-Output 'Recreating the environment: its pythonw.exe opens a console window'
+    Remove-Item $venv -Recurse -Force
+}
+if (-not (Test-Path $python)) {
+    $base = (uv python find 3.12).Trim()
+    if ($LASTEXITCODE -or -not $base) { Fail 'Python 3.12 not found (uv python find)' }
+    & $base -m venv $venv
+    if ($LASTEXITCODE) { Fail 'venv creation' }
+}
 $env:VIRTUAL_ENV = $venv
 uv pip install -e $repo --quiet; if ($LASTEXITCODE) { Fail 'package installation' }
 

@@ -6,24 +6,14 @@ import threading
 from collections.abc import Callable
 
 import pystray
-from PIL import Image, ImageDraw
+from PIL import Image
 
 from call_recorder.controller import ControllerState
 from call_recorder.i18n import strings
+from call_recorder.tray_icons import icon, warning_icon
 
 log = logging.getLogger("tray")
-# Цвет значка по состоянию: ожидание / запись / обработка
-_COLORS: dict[ControllerState, tuple[int, int, int]] = {
-    "idle": (148, 163, 184), "recording": (239, 68, 68), "finalizing": (245, 158, 11)}
 BLINK_S = 0.5
-
-
-def _icon(state: ControllerState) -> Image.Image:
-    image = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(image)
-    draw.ellipse((4, 4, 60, 60), fill=(15, 23, 42, 255))
-    draw.ellipse((16, 16, 48, 48), fill=(*_COLORS[state], 255))
-    return image
 
 
 class _Blinker:
@@ -45,7 +35,7 @@ class _Blinker:
             self._stop = None
 
     def _run(self, stop: threading.Event) -> None:
-        frames = (_icon("idle"), _icon("recording"))
+        frames = (icon("idle"), icon("recording"))
         lit = 0
         while not stop.wait(BLINK_S):
             self._show(frames[lit])
@@ -67,8 +57,12 @@ class TrayIcon:
         self._state: ControllerState = "idle"
         self._paused = False
         self._has_last = False
+        self._warning: str | None = None
         self._on_quit = on_quit
         self._lock = threading.Lock()
+        self._notify_lock = threading.Lock()
+        self._pending_notifications: list[tuple[str, str]] = []
+        self._running = False
         items: list[pystray.MenuItem] = [
             pystray.MenuItem(lambda item: self._toggle_text(hotkey), lambda: on_toggle(), default=True),
             pystray.MenuItem(lambda item: self._pause_text(), lambda: on_pause(),
@@ -82,12 +76,22 @@ class TrayIcon:
         if on_open_logs is not None:
             items.append(pystray.MenuItem(self._tr.menu_open_logs, lambda: on_open_logs()))
         items.extend([pystray.Menu.SEPARATOR, pystray.MenuItem(self._tr.menu_quit, self._quit)])
-        self._icon = pystray.Icon("call-recorder", _icon("idle"), self._titles["idle"], pystray.Menu(*items))
+        self._icon = pystray.Icon("call-recorder", icon("idle"), self._titles["idle"], pystray.Menu(*items))
         self._blinker = _Blinker(self._show)
 
     def run(self) -> None:
         """Блокирует поток до «Выхода»."""
-        self._icon.run()
+        self._icon.run(setup=self._setup)
+
+    def _setup(self, icon: pystray.Icon) -> None:
+        """Показывает значок и отдаёт уведомления, накопившиеся до старта цикла."""
+        icon.visible = True
+        with self._notify_lock:
+            self._running = True
+            pending = self._pending_notifications
+            self._pending_notifications = []
+        for title, text in pending:
+            self._send_notify(icon, title, text)
 
     def set_state(self, state: ControllerState) -> None:
         with self._lock:
@@ -105,18 +109,39 @@ class TrayIcon:
         self._redraw(*snapshot)
 
     def _redraw(self, paused: bool, state: ControllerState) -> None:
+        with self._lock:
+            warning = self._warning
+        if warning is not None:
+            self._blinker.stop()
+            self._icon.icon = warning_icon()
+            self._icon.title = warning
+            self._icon.update_menu()
+            return
         if paused:
             self._blinker.start()
             self._icon.title = self._tr.tray_paused
         else:
             self._blinker.stop()
-            self._icon.icon = _icon(state)
+            self._icon.icon = icon(state)
             self._icon.title = self._titles[state]
+        self._icon.update_menu()
+
+    def set_warning(self, message: str | None) -> None:
+        """Тревожный значок поверх состояния: виден даже при включённом «Не беспокоить»."""
+        with self._lock:
+            self._warning = message
+            paused, state = self._paused, self._state
+        if message is None:
+            self._redraw(paused, state)
+            return
+        self._blinker.stop()
+        self._icon.icon = warning_icon()
+        self._icon.title = message
         self._icon.update_menu()
 
     def _show(self, image: Image.Image) -> None:
         with self._lock:
-            if self._paused:
+            if self._paused and self._warning is None:
                 self._icon.icon = image
 
     def set_has_last(self, value: bool) -> None:
@@ -126,8 +151,15 @@ class TrayIcon:
 
     def notify(self, title: str, text: str) -> None:
         log.info("уведомление: %s — %s", title, text)
+        with self._notify_lock:
+            if not self._running:
+                self._pending_notifications.append((title, text))
+                return
+        self._send_notify(self._icon, title, text)
+
+    def _send_notify(self, icon: pystray.Icon, title: str, text: str) -> None:
         try:
-            self._icon.notify(text, title)
+            icon.notify(text, title)
         except (OSError, RuntimeError) as exc:
             log.warning("уведомление не показано: %s", exc)
 

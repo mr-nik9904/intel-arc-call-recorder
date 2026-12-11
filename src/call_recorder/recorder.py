@@ -85,7 +85,8 @@ class Recorder:
     def _run(self) -> None:
         while not self._stop.wait(self._tick_s):
             try:
-                changed = self._device_changed is not None and self._device_changed()
+                changed = (self._device_changed is not None and not self.paused
+                           and self._device_changed())
                 if changed or (self._refresh_host is not None and any(t.needs_host_refresh for t in self._tracks)):
                     self._switch_devices()
             except Exception:

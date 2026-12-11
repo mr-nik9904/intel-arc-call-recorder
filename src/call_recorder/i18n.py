@@ -60,6 +60,12 @@ class Strings:
     notify_long_pause_body_fmt: str
     notify_long_silence_title: str
     notify_long_silence_body_fmt: str
+    notify_route_title: str
+    notify_route_body_fmt: str
+    notify_missing_title: str
+    notify_missing_body_fmt: str
+    note_missing: str
+    tray_warning: str
 
 
 _RU = Strings(
@@ -117,6 +123,12 @@ _RU = Strings(
     notify_long_pause_body_fmt="Пауза длится уже {minutes} мин — не забудьте продолжить или остановить.",
     notify_long_silence_title="Долгая тишина на записи",
     notify_long_silence_body_fmt="Тишина уже {minutes} мин — возможно, вы забыли остановить запись?",
+    notify_route_title="Переключаю собеседников",
+    notify_route_body_fmt="Звук идёт на «{device}» — пишу оттуда.",
+    notify_missing_title="Собеседники не записываются",
+    notify_missing_body_fmt="Устройство: {device}. Файл: {file}. Проверьте вывод в приложении созвона; запись идёт.",
+    note_missing="ВНИМАНИЕ: дорожка собеседников пуста — их голос не записался. Проверьте устройство вывода.",
+    tray_warning="Call Recorder — НЕТ ЗВУКА СОБЕСЕДНИКОВ",
 )
 
 _EN = Strings(
@@ -174,6 +186,12 @@ _EN = Strings(
     notify_long_pause_body_fmt="Paused for {minutes} min — resume or stop when ready.",
     notify_long_silence_title="Long silence detected",
     notify_long_silence_body_fmt="No speech for {minutes} min — did you forget to stop recording?",
+    notify_route_title="Switching remote audio",
+    notify_route_body_fmt="Sound is going to “{device}” — recording from there.",
+    notify_missing_title="Remote audio is not being recorded",
+    notify_missing_body_fmt="Device: {device}. File: {file}. Check the call app's output device; recording continues.",
+    note_missing="WARNING: the remote track is empty — the other side was not recorded. Check the output device.",
+    tray_warning="Call Recorder — NO REMOTE AUDIO",
 )
 
 
