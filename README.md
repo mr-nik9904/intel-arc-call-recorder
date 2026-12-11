@@ -104,6 +104,7 @@ powershell -ExecutionPolicy Bypass -File "$env:TEMP\install-call-recorder.ps1"
 ```
 
 Re-running the same script updates an existing installation. No administrator rights are needed.
+Versioned builds and release notes: https://github.com/mr-nik9904/intel-arc-call-recorder/releases/latest
 
 ### From source
 

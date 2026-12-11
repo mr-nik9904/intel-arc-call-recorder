@@ -1,0 +1,39 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv python install 3.12
+      - run: uv sync --group dev --frozen
+      - name: Download test models
+        shell: pwsh
+        run: |
+          $models = Join-Path $env:USERPROFILE '.call-recorder\models'
+          New-Item -ItemType Directory -Force $models | Out-Null
+          Invoke-WebRequest 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx' -OutFile (Join-Path $models 'silero_vad.onnx')
+          Invoke-WebRequest 'https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34.onnx' -OutFile (Join-Path $models 'wespeaker_resnet34.onnx')
+      - run: uv run pytest -q
+      - run: uv run mypy
+      - run: uv run ruff check src tests
+      - run: uv build
+      - name: Pack the bootstrap installer
+        shell: pwsh
+        run: |
+          Compress-Archive -Path scripts\install-remote.ps1, scripts\install.ps1, scripts\uninstall.ps1, config.example.toml, README.md, README.ru.md -DestinationPath "dist\intel-arc-call-recorder-${{ github.ref_name }}-windows.zip"
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
+          name: Call Recorder ${{ github.ref_name }}
