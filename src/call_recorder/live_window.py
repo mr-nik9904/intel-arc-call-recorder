@@ -132,8 +132,10 @@ class LiveWindow:
         self._last_text = ""
         self._visible = True
         width, height = 460, 340
-        x = max(0, root.winfo_screenwidth() - width - 24)
-        root.geometry(f"{width}x{height}+{x}+24")
+        # Ставим рядом с курсором: на многомониторной системе это тот же экран, где идёт созвон
+        px, py = root.winfo_pointerxy()
+        x, y = max(0, px - width - 24), max(0, py - height - 24)
+        root.geometry(f"{width}x{height}+{x}+{y}")
         root.deiconify()
         root.lift()
         root.attributes("-topmost", True)

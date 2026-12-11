@@ -116,7 +116,7 @@ def test_warns_after_long_silence_when_mic_is_active() -> None:
     clock = Clock()
     default = device("HP 24f")
     guard, _, warnings = make_guard(Probe([default], [default]), clock)
-    clock.now += 31.0
+    clock.now += 91.0
     assert guard.changed() is False
     assert None in warnings
     assert "on" in warnings
@@ -134,7 +134,7 @@ def test_clears_warning_when_signal_returns() -> None:
                        interval_s=0.0)
     guard.bind(lambda: box["sys"], lambda: clock.now)
     guard.start()
-    clock.now += 31.0
+    clock.now += 91.0
     guard.changed()
     assert states == ["on"]
     box["sys"] = clock.now

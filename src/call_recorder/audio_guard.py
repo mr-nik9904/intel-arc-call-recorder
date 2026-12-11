@@ -37,7 +37,7 @@ class AudioGuard:
         clock: Callable[[], float] = time.monotonic,
         interval_s: float = 2.0,
         stale_s: float = 5.0,
-        silence_s: float = 30.0,
+        silence_s: float = 90.0,
         min_peak: float = MIN_PEAK,
     ) -> None:
         self._probe = probe

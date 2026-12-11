@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.3] - 2026-12-11
+
+### Fixed
+
+- Place the live transcript window on the monitor where the cursor is, not always on the primary one.
+- Raise the no-remote-audio warning threshold to 90 seconds to avoid false alarms during quiet calls.
+
 ## [0.1.2] - 2026-12-11
 
 ### Added
