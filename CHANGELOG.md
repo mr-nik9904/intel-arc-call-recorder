@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.4] - 2026-12-11
+
+### Added
+
+- Automatic GitHub release check at startup; shows a tray notification when a newer
+  version exists. Disable with `check_updates = false` in `config.toml`.
+
 ## [0.1.3] - 2026-12-11
 
 ### Fixed

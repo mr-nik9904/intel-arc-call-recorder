@@ -13,6 +13,9 @@ ui_language = "ru"
 # Формат файла расшифровки: "txt", "md", "json" или "srt"
 output_format = "txt"
 
+# Проверять обновления на GitHub при запуске (true/false)
+check_updates = true
+
 # Куда класть готовые расшифровки (по умолчанию — «Загрузки»)
 # output_dir = 'C:\Users\<имя>\Downloads'
 

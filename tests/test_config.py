@@ -104,6 +104,15 @@ def test_default_sys_rms_is_lower_than_mic(tmp_path: Path) -> None:
     assert cfg.effective_rms("sys") == 0.002
 
 
+def test_check_updates_can_be_disabled(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text("check_updates = false\n", encoding="utf-8")
+    assert load_config(path).check_updates is False
+    path.write_text("check_updates = 1\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="check_updates"):
+        load_config(path)
+
+
 @pytest.mark.parametrize("line", [
     'ui_language = "de"\n',
     'output_format = "docx"\n',

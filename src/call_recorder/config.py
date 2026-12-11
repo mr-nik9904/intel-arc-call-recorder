@@ -39,6 +39,7 @@ class Config:
     pause_reminder_min: int = 15
     idle_silence_min: int = 20
     keep_recordings_days: int = 0
+    check_updates: bool = True
 
     def effective_rms(self, track: Track) -> float:
         """Раздельный порог речи: для sys по умолчанию ниже, чтобы не резать тихих собеседников."""
@@ -78,6 +79,13 @@ def _int(raw: Raw, key: str, default: int) -> int:
     value = raw.get(key, default)
     if isinstance(value, bool) or not isinstance(value, int):
         raise ConfigError(f"{key}: нужно целое число, а не {type(value).__name__}")
+    return value
+
+
+def _bool(raw: Raw, key: str, default: bool) -> bool:
+    value = raw.get(key, default)
+    if not isinstance(value, bool):
+        raise ConfigError(f"{key}: нужно true или false")
     return value
 
 
@@ -152,6 +160,7 @@ def load_config(path: Path) -> Config:
         pause_reminder_min=_int(raw, "pause_reminder_min", d.pause_reminder_min),
         idle_silence_min=_int(raw, "idle_silence_min", d.idle_silence_min),
         keep_recordings_days=_int(raw, "keep_recordings_days", d.keep_recordings_days),
+        check_updates=_bool(raw, "check_updates", d.check_updates),
     )
     _validate(cfg)
     return cfg

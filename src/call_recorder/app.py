@@ -27,6 +27,7 @@ from call_recorder.speakers import SpeakerEmbedder
 from call_recorder.speakers_dialog import SpeakersDialog
 from call_recorder.transcriber import SharedTranscriber, load_engine
 from call_recorder.tray import TrayIcon
+from call_recorder.update_check import check_for_update, update_message
 
 log = logging.getLogger("app")
 ASR_MODEL = "whisper-large-v3-turbo-int8-ov"
@@ -66,6 +67,8 @@ class App:
         self._dialog.start()
         threading.Thread(target=self._load_and_recover, name="startup", daemon=True).start()
         threading.Thread(target=self._watch_inactivity, name="inactivity", daemon=True).start()
+        if self._cfg.check_updates:
+            threading.Thread(target=self._check_update, name="update", daemon=True).start()
         try:
             self._hotkey.start()
         except RuntimeError as exc:
@@ -78,6 +81,15 @@ class App:
     def _watch_inactivity(self) -> None:
         while not self._stop_watch.wait(_WATCH_POLL_S):
             self._idle.check(self._controller.current())
+
+    def _check_update(self) -> None:
+        if self._stop_watch.wait(10.0):
+            return
+        info = check_for_update()
+        if info is None or self._stop_watch.is_set():
+            return
+        title, body = update_message(self._cfg.ui_language, info)
+        self._tray.notify(title, body)
 
     def _toggle(self) -> None:
         # Не блокируем поток Windows-сообщений хоткея и UI трея во время старта/открытия устройств
