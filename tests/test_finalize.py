@@ -97,6 +97,14 @@ def test_failed_finalize_keeps_recording_and_marks_failed(tmp_path: Path) -> Non
     assert list(out.iterdir()) == []
 
 
+def test_fillers_and_repeats_are_normalized_in_final_text(tmp_path: Path) -> None:
+    session = make_session(tmp_path / "rec", load_fixture("ru_irina_b.wav"), silence(5.4))
+    _store(session.segments_path, AsrSegment("mic", 0.0, 1.5, _words(0.1, "ну это это тест")))
+    text = finalize(session, tmp_path, num_speakers=None, failed_chunks=0, echo_threshold=0.6).read_text("utf-8")
+    assert "Я: Это тест" in text
+    assert "ну это это" not in text
+
+
 def test_pause_is_marked_in_transcript(tmp_path: Path) -> None:
     session = make_session(tmp_path / "rec", load_fixture("ru_irina_b.wav"), silence(5.4))
     _store(session.segments_path, AsrSegment("mic", 0.0, 1.5, _words(0.1, "Тест микрофона")))

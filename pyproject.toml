@@ -1,6 +1,6 @@
 [project]
 name = "intel-arc-call-recorder"
-version = "0.1.4"
+version = "0.2.0"
 description = "Cloud-free call recorder with live Whisper transcription on Intel Arc GPUs via OpenVINO"
 classifiers = [
     "Development Status :: 4 - Beta",

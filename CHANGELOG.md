@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.0] - 2026-12-11
+
+### Added
+
+- Shared Tk theme with ttk controls, high-DPI support, dark Windows 11 title bars and rounded corners.
+- Lightweight text normalization after ASR: filler removal, repeated words, spacing, punctuation and capitalization.
+  Raw segments stay untouched; the live window and the final transcript use normalized text.
+- `ROADMAP.md` with the named-speaker, production-readiness and solo-dictation plans.
+
 ## [0.1.4] - 2026-12-11
 
 ### Added

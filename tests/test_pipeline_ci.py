@@ -118,4 +118,4 @@ def test_park_and_streaming_recovery_respects_split_rms(tmp_path: Path, vad_mode
         min_rms={"mic": cfg.effective_rms("mic"), "sys": cfg.effective_rms("sys")},
     )
     assert len(ready) == 1
-    assert "тихий собеседник" in ready[0].read_text(encoding="utf-8")
+    assert "Тихий собеседник" in ready[0].read_text(encoding="utf-8")

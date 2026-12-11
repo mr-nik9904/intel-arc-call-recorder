@@ -27,6 +27,7 @@ from call_recorder.speakers import SpeakerEmbedder
 from call_recorder.speakers_dialog import SpeakersDialog
 from call_recorder.transcriber import SharedTranscriber, load_engine
 from call_recorder.tray import TrayIcon
+from call_recorder.ui_theme import enable_high_dpi
 from call_recorder.update_check import check_for_update, update_message
 
 log = logging.getLogger("app")
@@ -64,6 +65,7 @@ class App:
         )
 
     def run(self) -> None:
+        enable_high_dpi()
         self._dialog.start()
         threading.Thread(target=self._load_and_recover, name="startup", daemon=True).start()
         threading.Thread(target=self._watch_inactivity, name="inactivity", daemon=True).start()

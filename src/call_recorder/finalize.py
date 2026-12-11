@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import os
+from dataclasses import replace
 from pathlib import Path
 
 from call_recorder.assemble import assemble
@@ -14,6 +15,7 @@ from call_recorder.pause import read_pauses
 from call_recorder.render import output_path, render
 from call_recorder.segment_store import read_segments
 from call_recorder.session import Session, read_meta, write_state
+from call_recorder.text_normalize import normalize_text
 from call_recorder.voice_store import read_windows
 from call_recorder.wav_writer import repair_wav, wav_rms
 
@@ -47,6 +49,12 @@ def _build(session: Session, output_dir: Path, num_speakers: int | None, failed_
     has_remote = any(s.track == "sys" for s in segments)
     turns = cluster_turns(read_windows(session.voices_path), num_speakers) if has_remote else []
     lines = assemble(segments, turns, echo_threshold, ui_lang=ui_lang)
+    normalized = []
+    for line in lines:
+        text = normalize_text(line.text)
+        if text:
+            normalized.append(replace(line, text=text))
+    lines = normalized
     tr = strings(ui_lang)
     warning: str | None = None
     if (not has_remote and duration >= REMOTE_MIN_DURATION_S and session.sys_wav.is_file()

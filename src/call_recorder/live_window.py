@@ -8,14 +8,17 @@ import threading
 import tkinter as tk
 from collections.abc import Callable
 from pathlib import Path
+from tkinter import ttk
 
 from call_recorder.i18n import strings
 from call_recorder.live_text import read_live_lines
+from call_recorder.ui_theme import BG as _BG
+from call_recorder.ui_theme import CARD as _CARD
+from call_recorder.ui_theme import FONT as _FONT
+from call_recorder.ui_theme import TEXT as _TEXT
+from call_recorder.ui_theme import apply_theme, enable_window_effects
 
 log = logging.getLogger("live")
-# Тёмная палитра окна (slate/emerald)
-_BG, _CARD, _TEXT, _MUTED, _ACCENT = "#0f172a", "#1e293b", "#f1f5f9", "#94a3b8", "#10b981"
-_FONT = ("Segoe UI", 10)
 _Request = tuple[str, object | None]
 
 
@@ -30,14 +33,15 @@ class LiveWindow:
         self._closing = threading.Event()
         self._thread = threading.Thread(target=self._run, name="live-window", daemon=True)
         self._root: tk.Tk | None = None
-        self._status: tk.Label | None = None
+        self._status: ttk.Label | None = None
         self._text: tk.Text | None = None
-        self._pause_btn: tk.Button | None = None
-        self._stop_btn: tk.Button | None = None
+        self._pause_btn: ttk.Button | None = None
+        self._stop_btn: ttk.Button | None = None
         self._segments: Path | None = None
         self._visible = False
         self._last_text = ""
         self._waiting = "Ждём первые фразы…" if ui_lang == "ru" else "Waiting for the first phrases…"
+        self._stop_text = "Стоп" if ui_lang == "ru" else "Stop"
         self._thread.start()
 
     def show(self, segments_path: Path) -> None:
@@ -62,6 +66,7 @@ class LiveWindow:
         try:
             root = tk.Tk()
             self._root = root
+            apply_theme(root)
             root.withdraw()
             root.title("Call Recorder")
             root.configure(bg=_BG)
@@ -73,30 +78,32 @@ class LiveWindow:
         except Exception:
             log.exception("окно живого текста не запустилось")
         finally:
+            self._status = None
+            self._text = None
+            self._pause_btn = None
+            self._stop_btn = None
             self._root = None
             if root is not None:
                 with contextlib.suppress(tk.TclError):
                     root.destroy()
+            root = None
 
     @staticmethod
     def _log_tk_error(exc: type[BaseException], value: BaseException, tb: object) -> None:
         log.error("ошибка в окне живого текста", exc_info=(exc, value, tb))  # type: ignore[arg-type]
 
     def _build(self, root: tk.Tk) -> None:
-        header = tk.Frame(root, bg=_BG)
+        header = ttk.Frame(root, style="TFrame")
         header.pack(fill="x", padx=16, pady=(16, 8))
-        self._status = tk.Label(header, text=self._tr.tray_recording, bg=_BG, fg=_MUTED, font=("Segoe UI", 9),
-                                anchor="w")
+        self._status = ttk.Label(header, text=self._tr.tray_recording, style="Muted.TLabel", anchor="w")
         self._status.pack(side="left", fill="x", expand=True)
-        self._stop_btn = tk.Button(header, text=self._tr.menu_stop_fmt.format(hotkey=self._hotkey), bg=_CARD,
-                                   fg=_TEXT, activebackground=_ACCENT, relief="flat", font=_FONT,
-                                   padx=10, pady=4, command=self._stop)
+        self._stop_btn = ttk.Button(header, text=self._stop_text, width=7, style="Accent.TButton",
+                                    command=self._stop)
         self._stop_btn.pack(side="right", padx=(8, 0))
-        self._pause_btn = tk.Button(header, text=self._tr.menu_pause, bg=_CARD, fg=_TEXT,
-                                    activebackground=_ACCENT, relief="flat", font=_FONT, padx=10, pady=4,
-                                    command=self._pause)
+        self._pause_btn = ttk.Button(header, text=self._tr.menu_pause, width=10, style="TButton",
+                                     command=self._pause)
         self._pause_btn.pack(side="right")
-        body = tk.Frame(root, bg=_BG)
+        body = ttk.Frame(root, style="TFrame")
         body.pack(fill="both", expand=True, padx=16, pady=(0, 16))
         self._text = tk.Text(body, bg=_CARD, fg=_TEXT, insertbackground=_TEXT, relief="flat", wrap="word",
                              font=_FONT, padx=12, pady=12, state="disabled")
@@ -131,14 +138,17 @@ class LiveWindow:
         self._segments = path
         self._last_text = ""
         self._visible = True
-        width, height = 460, 340
+        scale = max(1.0, root.winfo_fpixels("1i") / 96.0)
+        width, height = round(460 * scale), round(340 * scale)
+        margin = round(24 * scale)
         # Ставим рядом с курсором: на многомониторной системе это тот же экран, где идёт созвон
         px, py = root.winfo_pointerxy()
-        x, y = max(0, px - width - 24), max(0, py - height - 24)
+        x, y = max(0, px - width - margin), max(0, py - height - margin)
         root.geometry(f"{width}x{height}+{x}+{y}")
         root.deiconify()
         root.lift()
         root.attributes("-topmost", True)
+        enable_window_effects(root)
         if self._pause_btn is not None:
             self._pause_btn.configure(text=self._tr.menu_pause, state="normal")
         if self._stop_btn is not None:

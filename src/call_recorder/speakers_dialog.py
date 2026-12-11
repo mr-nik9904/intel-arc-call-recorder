@@ -8,14 +8,14 @@ import threading
 import tkinter as tk
 from collections.abc import Callable
 from functools import partial
+from tkinter import ttk
 from types import TracebackType
 
 from call_recorder.i18n import strings
+from call_recorder.ui_theme import BG as _BG
+from call_recorder.ui_theme import apply_theme, enable_window_effects
 
 log = logging.getLogger("dialog")
-# Тёмная палитра окна (slate/emerald)
-_BG, _CARD, _TEXT, _MUTED, _ACCENT = "#0f172a", "#1e293b", "#f1f5f9", "#94a3b8", "#10b981"
-_FONT = ("Segoe UI", 11)
 _Request = tuple[int, queue.Queue[int | None]] | None
 
 
@@ -53,12 +53,15 @@ class SpeakersDialog:
     def _run(self) -> None:
         root = tk.Tk()
         self._root = root
+        apply_theme(root)
         root.report_callback_exception = self._log_tk_error
         root.withdraw()
         root.after(200, self._poll)
         root.mainloop()
+        self._root = None
         with contextlib.suppress(tk.TclError):
             root.destroy()
+        del root
 
     @staticmethod
     def _log_tk_error(exc: type[BaseException], val: BaseException, tb: TracebackType | None) -> None:
@@ -102,10 +105,10 @@ class SpeakersDialog:
         win.title(self._tr.dialog_title)
         win.attributes("-topmost", True)
         win.resizable(False, False)
-        tk.Label(win, text=self._tr.dialog_prompt, bg=_BG, fg=_TEXT, font=_FONT).pack(pady=(0, 16))
-        row = tk.Frame(win, bg=_BG)
+        ttk.Label(win, text=self._tr.dialog_prompt, style="TLabel").pack(pady=(0, 16))
+        row = ttk.Frame(win, style="TFrame")
         row.pack()
-        left = tk.Label(win, bg=_BG, fg=_MUTED, font=("Segoe UI", 9))
+        left = ttk.Label(win, style="Muted.TLabel")
         done = threading.Event()
 
         def reply(value: int | None) -> None:
@@ -121,15 +124,16 @@ class SpeakersDialog:
                 root.after(200, self._poll)
 
         for n in range(1, 7):
-            tk.Button(row, text=str(n), width=3, bg=_CARD, fg=_TEXT, activebackground=_ACCENT, relief="flat",
-                      font=_FONT, command=partial(reply, n)).pack(side="left", padx=4)
-        tk.Button(win, text=self._tr.dialog_unknown, bg=_CARD, fg=_TEXT, activebackground=_ACCENT, relief="flat",
-                  font=_FONT, command=lambda: reply(None)).pack(pady=(16, 8), fill="x")
+            ttk.Button(row, text=str(n), width=3, style="TButton",
+                       command=partial(reply, n)).pack(side="left", padx=4)
+        ttk.Button(win, text=self._tr.dialog_unknown, style="TButton",
+                   command=lambda: reply(None)).pack(pady=(16, 8), fill="x")
         left.pack()
         win.protocol("WM_DELETE_WINDOW", lambda: reply(None))
+        enable_window_effects(win)
         self._countdown(win, left, timeout_s, done, reply)
 
-    def _countdown(self, win: tk.Toplevel, label: tk.Label, seconds: int, done: threading.Event,
+    def _countdown(self, win: tk.Toplevel, label: ttk.Label, seconds: int, done: threading.Event,
                    reply: Callable[[int | None], None]) -> None:
         if done.is_set():
             return
