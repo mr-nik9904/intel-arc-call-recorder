@@ -16,6 +16,7 @@ from call_recorder.controller import Controller
 from call_recorder.hotkey import HotkeyListener
 from call_recorder.i18n import strings
 from call_recorder.idle_watch import InactivityMonitor
+from call_recorder.live_window import LiveWindow
 from call_recorder.models import Track
 from call_recorder.paths import app_data_dir, models_dir
 from call_recorder.pyaudio_source import PortAudioHost, PyAudioSource
@@ -43,6 +44,7 @@ class App:
         self._embedder = SpeakerEmbedder(self._models / "wespeaker_resnet34.onnx")
         self._dialog = SpeakersDialog(cfg.ui_language)
         self._last: Path | None = None
+        self._live: LiveWindow | None = None
         self._stop_watch = threading.Event()
         # Снимок до первой записи: созвон, начатый после запуска, восстановление не тронет
         self._unfinished = find_unfinished(cfg.recordings_dir)
@@ -91,6 +93,8 @@ class App:
             log.warning("пауза не переключена: %s", exc)
             return
         self._tray.set_paused(paused)
+        if self._live is not None:
+            self._live.set_paused(paused)
 
     def _create_asr_engine(self) -> OpenVinoWhisper:
         model_path = self._models / ASR_MODEL
@@ -150,6 +154,7 @@ class App:
         call = CallSession(self._cfg, source, self._asr, self._embedder, self._models / "silero_vad.onnx",
                            refresh_host=self._host.refresh, guard=guard)
         call.start()
+        self._ensure_live().show(call.session.segments_path)
         self._idle.reset()
         self._tray.notify(self._tr.notify_rec_started_title,
                           self._tr.notify_rec_started_body_fmt.format(hotkey=self._cfg.hotkey))
@@ -167,16 +172,28 @@ class App:
     def _route_warning(self, active: bool) -> None:
         self._tray.set_warning(self._tr.tray_warning if active else None)
 
+    def _ensure_live(self) -> LiveWindow:
+        if self._live is None:
+            self._live = LiveWindow(self._cfg.ui_language, self._cfg.hotkey, on_stop=self._toggle,
+                                    on_pause=self._toggle_pause)
+        return self._live
+
     def _start_failed(self, reason: str) -> None:
         self._tray.set_warning(None)
+        if self._live is not None:
+            self._live.hide()
         self._tray.notify(self._tr.notify_rec_failed_title, reason)
 
     def _stop_call(self, call: CallSession) -> None:
         try:
             call.stop()
+            if self._live is not None:
+                self._live.set_finalizing()
             if self._asr.error is not None:
                 call.park()
                 self._tray.set_warning(None)
+                if self._live is not None:
+                    self._live.hide()
                 self._tray.notify(self._tr.notify_rec_saved_title, self._tr.notify_rec_saved_body)
                 return
             speakers = self._dialog.ask(self._cfg.speakers_dialog_timeout_s)
@@ -188,6 +205,9 @@ class App:
             self._tray.set_warning(None)
             self._tray.notify(self._tr.notify_finalize_failed_title,
                               self._tr.notify_finalize_failed_body_fmt.format(exc=exc, folder=call.session.root))
+        finally:
+            if self._live is not None:
+                self._live.hide()
 
     def _done(self, path: Path, missing: bool = False) -> None:
         self._last = path
@@ -236,6 +256,8 @@ class App:
                 log.exception("ошибка остановки записи при выходе")
         self._hotkey.stop()
         self._dialog.stop()
+        if self._live is not None:
+            self._live.stop()
         if call is None and started:
             self._controller.wait_idle(10.0)
         self._host.close()

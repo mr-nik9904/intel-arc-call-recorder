@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.1.2] - 2026-12-11
+
+### Added
+
+- Live transcript window: always-on-top, shows recognized phrases while recording,
+  with pause/resume and stop controls; the close button hides it until the next call.
+
+### Fixed
+
+- Release workflow uploads only the wheel, sdist and bootstrap installer zip.
+
 ## [0.1.1] - 2026-12-11
 
 ### Fixed
