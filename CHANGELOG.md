@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.3.1] - 2026-12-21
+
+### Fixed
+
+- ASR now runs in a separate worker process that exits after Stop/recovery, returning ~2 GB of
+  OpenVINO GPU private commit to Windows instead of keeping it for the lifetime of the app.
+- The ASR model is loaded on demand: startup without unfinished sessions no longer loads OpenVINO
+  or the speaker embedder, and the engine is unloaded after the last call/recovery finishes.
+- Limit OpenBLAS to one thread before importing NumPy, saving ~675 MB of private commit in the
+  main process.
+- `SharedTranscriber` can unload/reload the engine and closes stale loads that finish after unload.
+
 ## [0.3.0] - 2026-12-11
 
 ### Changed

@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import Protocol
 
 import numpy as np
-import sherpa_onnx
 
 from call_recorder.models import Samples, SpeechChunk
 
@@ -44,6 +43,8 @@ class SpeakerEmbedder:
     def __init__(self, model_path: Path, num_threads: int = 2) -> None:
         if not model_path.is_file():
             raise FileNotFoundError(f"Нет модели голоса: {model_path}")
+        import sherpa_onnx
+
         config = sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=str(model_path), num_threads=num_threads)
         if not config.validate():
             raise ValueError(f"Некорректная конфигурация эмбеддингов: {config}")

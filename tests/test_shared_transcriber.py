@@ -91,3 +91,47 @@ def test_retry_after_failed_load_clears_error() -> None:
     assert load_engine(shared, broken) == "GPU driver missing"
     assert load_engine(shared, Slow) is None
     assert shared.error is None
+
+
+class Closeable(Slow):
+    def __init__(self) -> None:
+        super().__init__()
+        self.closed = False
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def test_unload_closes_engine_and_rejects_late_callers() -> None:
+    from call_recorder.transcriber import load_engine
+
+    engine = Closeable()
+    shared = SharedTranscriber()
+    assert load_engine(shared, lambda: engine) is None
+    assert shared.is_loaded
+    shared.unload()
+    assert engine.closed
+    assert not shared.is_loaded
+    with pytest.raises(RuntimeError, match="выгружено"):
+        shared.transcribe(np.zeros(10, np.float32))
+
+
+def test_unload_during_load_closes_stale_engine() -> None:
+    from call_recorder.transcriber import load_engine
+
+    gate = threading.Event()
+    engine = Closeable()
+
+    def slow_factory() -> Closeable:
+        gate.wait(2)
+        return engine
+
+    shared = SharedTranscriber()
+    loader = threading.Thread(target=lambda: load_engine(shared, slow_factory))
+    loader.start()
+    time.sleep(0.1)
+    shared.unload()  # поколение сменилось, пока фабрика ещё грузила модель
+    gate.set()
+    loader.join(2)
+    assert engine.closed
+    assert not shared.is_loaded

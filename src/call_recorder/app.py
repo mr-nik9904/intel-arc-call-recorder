@@ -1,11 +1,12 @@
 """Трей-приложение: горячая клавиша → запись созвона → окно числа собеседников → txt в «Загрузках»."""
 from __future__ import annotations
 
+import gc
 import logging
 import threading
 from pathlib import Path
 
-from call_recorder.asr_openvino import OpenVinoWhisper
+from call_recorder.asr_process import SubprocessTranscriber
 from call_recorder.audio_guard import AudioGuard
 from call_recorder.audio_route import RenderDevice
 from call_recorder.audio_source import AudioSource
@@ -25,7 +26,7 @@ from call_recorder.session import find_unfinished, prune_old_sessions
 from call_recorder.shell_open import open_path
 from call_recorder.speakers import SpeakerEmbedder
 from call_recorder.speakers_dialog import SpeakersDialog
-from call_recorder.transcriber import SharedTranscriber, load_engine
+from call_recorder.transcriber import SharedTranscriber, Transcriber, load_engine
 from call_recorder.tray import TrayIcon
 from call_recorder.ui_host import UiHost, ui_host
 from call_recorder.ui_theme import enable_high_dpi
@@ -45,7 +46,10 @@ class App:
         self._host = PortAudioHost()
         self._ui: UiHost = ui_host()
         self._asr = SharedTranscriber()
-        self._embedder = SpeakerEmbedder(self._models / "wespeaker_resnet34.onnx")
+        self._embedder: SpeakerEmbedder | None = None
+        self._models_lock = threading.Lock()
+        self._asr_load_lock = threading.Lock()
+        self._model_users = 0
         self._dialog = SpeakersDialog(cfg.ui_language)
         self._last: Path | None = None
         self._live: LiveWindow | None = None
@@ -113,64 +117,132 @@ class App:
         if self._live is not None:
             self._live.set_paused(paused)
 
-    def _create_asr_engine(self) -> OpenVinoWhisper:
+    def _create_asr_engine(self) -> Transcriber:
         model_path = self._models / ASR_MODEL
         try:
-            return OpenVinoWhisper(model_path, self._cfg.asr_device, self._cfg.language)
+            return SubprocessTranscriber(model_path, self._cfg.asr_device, self._cfg.language)
         except Exception as exc:
             if self._cfg.asr_device != "GPU":
                 raise
             log.warning("OpenVINO GPU недоступна (%s), пробую CPU", exc)
-            engine = OpenVinoWhisper(model_path, "CPU", self._cfg.language)
+            engine = SubprocessTranscriber(model_path, "CPU", self._cfg.language)
             self._tray.notify(self._tr.notify_cpu_fallback_title, self._tr.notify_cpu_fallback_body)
             return engine
+
+    def _get_embedder(self) -> SpeakerEmbedder:
+        with self._models_lock:
+            if self._embedder is None:
+                self._embedder = SpeakerEmbedder(self._models / "wespeaker_resnet34.onnx")
+            return self._embedder
+
+    def _acquire_models(self) -> None:
+        with self._models_lock:
+            self._model_users += 1
+
+    def _release_models(self) -> None:
+        embedder: SpeakerEmbedder | None = None
+        with self._models_lock:
+            self._model_users = max(0, self._model_users - 1)
+            if self._model_users > 0:
+                return
+            embedder, self._embedder = self._embedder, None
+            if self._asr_load_lock.acquire(blocking=False):
+                try:
+                    # держим models_lock: новый пользователь не появится, пока движок не выгружен
+                    if self._asr.is_loaded:
+                        self._asr.unload()
+                finally:
+                    self._asr_load_lock.release()
+        del embedder
+        gc.collect()
+
+    def _start_preload(self) -> None:
+        if self._asr.is_loaded:
+            return
+        try:
+            threading.Thread(target=self._preload_asr, name="asr-preload", daemon=True).start()
+        except Exception as exc:
+            log.exception("не удалось запустить загрузку ASR")
+            self._asr.set_error(str(exc))
+
+    def _preload_asr(self) -> None:
+        with self._asr_load_lock:
+            with self._models_lock:
+                if self._model_users == 0:
+                    return
+            if self._asr.is_loaded:
+                return
+            problem = load_engine(self._asr, self._create_asr_engine)
+            if problem is not None:
+                with self._models_lock:
+                    active = self._model_users > 0
+                if active:
+                    self._tray.notify(self._tr.notify_asr_down_title,
+                                      self._tr.notify_asr_down_body_fmt.format(problem=problem))
+                return
+            with self._models_lock:
+                if self._model_users == 0:
+                    self._asr.unload()
 
     def _load_and_recover(self) -> None:
         if self._cfg.keep_recordings_days > 0:
             prune_old_sessions(self._cfg.recordings_dir, self._cfg.keep_recordings_days)
-        problem = load_engine(self._asr, self._create_asr_engine)
-        if problem is not None:
-            self._tray.notify(self._tr.notify_asr_down_title,
-                              self._tr.notify_asr_down_body_fmt.format(problem=problem))
-            return
         if not self._unfinished:
             return
-        self._tray.notify(self._tr.notify_recovering_title,
-                          self._tr.notify_recovering_body_fmt.format(n=len(self._unfinished)))
-        rms_map: dict[Track, float] = {"mic": self._cfg.effective_rms("mic"), "sys": self._cfg.effective_rms("sys")}
-        ready = recover_sessions(self._unfinished, self._cfg.output_dir, self._asr, self._embedder,
-                                 self._models / "silero_vad.onnx", self._cfg.echo_similarity, min_rms=rms_map,
-                                 ui_lang=self._cfg.ui_language, output_format=self._cfg.output_format)
-        for path in ready:
-            self._done(path)
-        if len(ready) < len(self._unfinished):
-            failed_n = len(self._unfinished) - len(ready)
-            self._tray.notify(self._tr.notify_recover_partial_title,
-                              self._tr.notify_recover_partial_body_fmt.format(n=failed_n,
-                                                                              folder=self._cfg.recordings_dir))
+        self._acquire_models()
+        try:
+            with self._asr_load_lock:
+                problem = None if self._asr.is_loaded else load_engine(self._asr, self._create_asr_engine)
+            if problem is not None:
+                self._tray.notify(self._tr.notify_asr_down_title,
+                                  self._tr.notify_asr_down_body_fmt.format(problem=problem))
+                return
+            self._tray.notify(self._tr.notify_recovering_title,
+                              self._tr.notify_recovering_body_fmt.format(n=len(self._unfinished)))
+            rms_map: dict[Track, float] = {"mic": self._cfg.effective_rms("mic"),
+                                           "sys": self._cfg.effective_rms("sys")}
+            ready = recover_sessions(self._unfinished, self._cfg.output_dir, self._asr, self._get_embedder(),
+                                     self._models / "silero_vad.onnx", self._cfg.echo_similarity, min_rms=rms_map,
+                                     ui_lang=self._cfg.ui_language, output_format=self._cfg.output_format)
+            for path in ready:
+                self._done(path)
+            if len(ready) < len(self._unfinished):
+                failed_n = len(self._unfinished) - len(ready)
+                self._tray.notify(self._tr.notify_recover_partial_title,
+                                  self._tr.notify_recover_partial_body_fmt.format(n=failed_n,
+                                                                                  folder=self._cfg.recordings_dir))
+        finally:
+            self._release_models()
 
     def _start_call(self) -> CallSession:
-        guard = AudioGuard(
-            self._cfg.loopback_device_hint,
-            on_switch=self._route_switched,
-            on_silent=self._route_silent,
-            on_warning=self._route_warning,
-        )
-        guard.start()
+        self._acquire_models()
         try:
-            self._host.refresh()
-        except Exception as exc:
-            log.warning("PortAudio не обновлён перед записью: %s", exc)
+            embedder = self._get_embedder()
+            guard = AudioGuard(
+                self._cfg.loopback_device_hint,
+                on_switch=self._route_switched,
+                on_silent=self._route_silent,
+                on_warning=self._route_warning,
+            )
+            guard.start()
+            try:
+                self._host.refresh()
+            except Exception as exc:
+                log.warning("PortAudio не обновлён перед записью: %s", exc)
 
-        def source(track: Track) -> AudioSource:
-            if track == "mic":
-                return PyAudioSource(self._host, "mic", self._cfg.mic_device_hint)
-            hint = guard.current_hint() or self._cfg.loopback_device_hint
-            return PyAudioSource(self._host, "loopback", hint)
+            def source(track: Track) -> AudioSource:
+                if track == "mic":
+                    return PyAudioSource(self._host, "mic", self._cfg.mic_device_hint)
+                hint = guard.current_hint() or self._cfg.loopback_device_hint
+                return PyAudioSource(self._host, "loopback", hint)
 
-        call = CallSession(self._cfg, source, self._asr, self._embedder, self._models / "silero_vad.onnx",
-                           refresh_host=self._host.refresh, guard=guard)
-        call.start()
+            call = CallSession(self._cfg, source, self._asr, embedder, self._models / "silero_vad.onnx",
+                               refresh_host=self._host.refresh, guard=guard)
+            call.start()
+        except Exception:
+            self._release_models()
+            raise
+        self._start_preload()
         self._ensure_live().show(call.session.segments_path)
         self._idle.reset()
         self._tray.notify(self._tr.notify_rec_started_title,
@@ -201,19 +273,27 @@ class App:
             self._live.hide()
         self._tray.notify(self._tr.notify_rec_failed_title, reason)
 
+    def _park_call(self, call: CallSession) -> None:
+        call.park()
+        self._tray.set_warning(None)
+        if self._live is not None:
+            self._live.hide()
+        self._tray.notify(self._tr.notify_rec_saved_title, self._tr.notify_rec_saved_body)
+
     def _stop_call(self, call: CallSession) -> None:
         try:
             call.stop()
             if self._live is not None:
                 self._live.set_finalizing()
             if self._asr.error is not None:
-                call.park()
-                self._tray.set_warning(None)
-                if self._live is not None:
-                    self._live.hide()
-                self._tray.notify(self._tr.notify_rec_saved_title, self._tr.notify_rec_saved_body)
+                self._park_call(call)
                 return
             speakers = self._dialog.ask(self._cfg.speakers_dialog_timeout_s)
+            if not self._asr.wait_ready(120.0):
+                log.warning("ASR не готов за 120 с после остановки записи")
+            if self._asr.error is not None:
+                self._park_call(call)
+                return
             path = call.finish(speakers)
             self._tray.set_warning(None)
             self._done(path, missing=call.remote_missing)
@@ -225,6 +305,7 @@ class App:
         finally:
             if self._live is not None:
                 self._live.hide()
+            self._release_models()
 
     def _done(self, path: Path, missing: bool = False) -> None:
         self._last = path
@@ -277,5 +358,9 @@ class App:
             self._live.stop()
         if call is None and started:
             self._controller.wait_idle(10.0)
+        self._asr.unload()
+        with self._models_lock:
+            embedder, self._embedder = self._embedder, None
+        del embedder
         self._ui.stop()
         self._host.close()

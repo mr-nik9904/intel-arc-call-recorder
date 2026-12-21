@@ -15,6 +15,7 @@
 - Live card: pulsing recording dot, timer, pause state, copy icon, close-to-tray.
 - One shared Tk UI thread for every window instead of a root per dialog.
 - Keep the stack light: no Electron, Qt, WebView or Chromium.
+- ASR runs in a separate worker process and exits after Stop/recovery so GPU memory is not held in idle.
 
 ## 0.4.0 — Named speakers
 
